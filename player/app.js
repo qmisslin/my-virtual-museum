@@ -6,16 +6,29 @@ export class MuseumPlayer {
     static HEIGHT = 1.65;
     static SPEED = 3;
     static SPRINT_MULTIPLIER = 1.75;
-    static MOUSE_SENSITIVITY = 0.8;
     static GROUND_LEVEL = 0;
     static SPAWN_POSITION = [0, 0, 0];
     static SPAWN_YAW = 0;
+
+    // Desktop controls
+    static MOUSE_SENSITIVITY = 0.8;
+
+    // Mobile controls
+    static TOUCH_SENSITIVITY = 0.004;
+    static JOYSTICK_SIZE = 140;
+    static JOYSTICK_KNOB_SIZE = 56;
+    static JOYSTICK_DEAD_ZONE = 0.08;
+    static JOYSTICK_OPACITY = 0.65;
+    static JOYSTICK_MARGIN = 24;
+    static MOBILE_SPEED_MULTIPLIER = 1;
 
     constructor() {
         this.canvas = document.getElementById('scene');
         this.overlay = document.getElementById('overlay');
         this.startButton = document.getElementById('start');
         this.status = document.getElementById('status');
+
+        this.isMobile = this.detectMobile();
 
         this.scene = new THREE.Scene();
         this.scene.background = new THREE.Color(0x000000);
@@ -43,10 +56,40 @@ export class MuseumPlayer {
 
         this.keys = new Set();
         this.direction = new THREE.Vector2();
+        this.joystickDirection = new THREE.Vector2();
+        this.lookRotation = new THREE.Euler(0, 0, 0, 'YXZ');
+
         this.loaded = false;
+        this.active = false;
+
+        this.mobileControls = null;
+        this.joystick = null;
+        this.joystickKnob = null;
+        this.pauseButton = null;
+
+        this.joystickPointerId = null;
+        this.lookPointerId = null;
+
+        this.lookX = 0;
+        this.lookY = 0;
 
         this.resetPosition();
+
+        if (this.isMobile) {
+            this.createMobileControls();
+        }
+
         this.attachEvents();
+    }
+
+    detectMobile() {
+        return (
+            window.matchMedia('(pointer: coarse)').matches ||
+            (
+                navigator.maxTouchPoints > 0 &&
+                window.matchMedia('(hover: none)').matches
+            )
+        );
     }
 
     async start() {
@@ -56,7 +99,8 @@ export class MuseumPlayer {
             await this.loader.load('./museum.glb', (progress) => {
                 const percentage = Math.round(progress * 100);
 
-                this.status.textContent = `Loading museum... ${percentage}%`;
+                this.status.textContent =
+                    `Loading museum... ${percentage}%`;
             });
 
             this.loaded = true;
@@ -93,29 +137,478 @@ export class MuseumPlayer {
         this.camera.updateMatrixWorld(true);
     }
 
+    resume() {
+        if (!this.loaded) return;
+
+        this.resetInputs();
+
+        this.active = true;
+        this.overlay.hidden = true;
+
+        if (this.mobileControls) {
+            this.mobileControls.hidden = false;
+        }
+    }
+
+    pause() {
+        this.active = false;
+
+        this.resetInputs();
+
+        this.overlay.hidden = false;
+        this.status.textContent = 'Paused';
+        this.startButton.textContent = 'Resume';
+
+        if (this.mobileControls) {
+            this.mobileControls.hidden = true;
+        }
+
+        if (this.controls.isLocked) {
+            this.controls.unlock();
+        }
+    }
+
+    resetInputs() {
+        this.keys.clear();
+
+        this.direction.set(0, 0);
+        this.joystickDirection.set(0, 0);
+
+        const joystickPointerId = this.joystickPointerId;
+        const lookPointerId = this.lookPointerId;
+
+        this.joystickPointerId = null;
+        this.lookPointerId = null;
+
+        if (
+            joystickPointerId !== null &&
+            this.joystick?.hasPointerCapture(joystickPointerId)
+        ) {
+            this.joystick.releasePointerCapture(
+                joystickPointerId
+            );
+        }
+
+        if (
+            lookPointerId !== null &&
+            this.canvas.hasPointerCapture(lookPointerId)
+        ) {
+            this.canvas.releasePointerCapture(
+                lookPointerId
+            );
+        }
+
+        this.resetJoystick();
+    }
+
+    createMobileControls() {
+        const style = document.createElement('style');
+
+        style.textContent = `
+            #scene {
+                touch-action: none;
+                overscroll-behavior: none;
+                -webkit-user-select: none;
+                user-select: none;
+                -webkit-touch-callout: none;
+            }
+
+            #museum-mobile-controls {
+                position: fixed;
+                inset: 0;
+                z-index: 20;
+                pointer-events: none;
+                user-select: none;
+                -webkit-user-select: none;
+                -webkit-touch-callout: none;
+            }
+
+            #museum-mobile-controls[hidden] {
+                display: none;
+            }
+
+            #museum-joystick {
+                position: absolute;
+                left: max(
+                    ${MuseumPlayer.JOYSTICK_MARGIN}px,
+                    env(safe-area-inset-left)
+                );
+                bottom: max(
+                    ${MuseumPlayer.JOYSTICK_MARGIN}px,
+                    env(safe-area-inset-bottom)
+                );
+
+                width: ${MuseumPlayer.JOYSTICK_SIZE}px;
+                height: ${MuseumPlayer.JOYSTICK_SIZE}px;
+
+                box-sizing: border-box;
+                border: 1px solid rgba(255, 255, 255, 0.4);
+                border-radius: 50%;
+
+                background: rgba(255, 255, 255, 0.12);
+                opacity: ${MuseumPlayer.JOYSTICK_OPACITY};
+
+                touch-action: none;
+                pointer-events: auto;
+
+                transition: background 120ms ease;
+            }
+
+            #museum-joystick.active {
+                background: rgba(255, 255, 255, 0.22);
+                opacity: 1;
+            }
+
+            #museum-joystick-knob {
+                position: absolute;
+                top: 50%;
+                left: 50%;
+
+                width: ${MuseumPlayer.JOYSTICK_KNOB_SIZE}px;
+                height: ${MuseumPlayer.JOYSTICK_KNOB_SIZE}px;
+
+                box-sizing: border-box;
+                border: 1px solid rgba(255, 255, 255, 0.6);
+                border-radius: 50%;
+
+                background: rgba(255, 255, 255, 0.45);
+
+                transform: translate(-50%, -50%);
+                pointer-events: none;
+            }
+
+            #museum-pause {
+                position: absolute;
+
+                top: max(16px, env(safe-area-inset-top));
+                right: max(16px, env(safe-area-inset-right));
+
+                width: 44px;
+                height: 44px;
+
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                gap: 5px;
+
+                padding: 0;
+                border: 1px solid rgba(255, 255, 255, 0.4);
+                border-radius: 8px;
+
+                background: rgba(0, 0, 0, 0.35);
+
+                pointer-events: auto;
+                touch-action: manipulation;
+                cursor: pointer;
+            }
+
+            #museum-pause span {
+                display: block;
+                width: 4px;
+                height: 16px;
+                border-radius: 1px;
+                background: #fff;
+                pointer-events: none;
+            }
+
+            @media (max-height: 400px) {
+                #museum-joystick {
+                    width: 110px;
+                    height: 110px;
+                }
+
+                #museum-joystick-knob {
+                    width: 44px;
+                    height: 44px;
+                }
+            }
+        `;
+
+        document.head.appendChild(style);
+
+        this.mobileControls = document.createElement('div');
+        this.mobileControls.id = 'museum-mobile-controls';
+        this.mobileControls.hidden = true;
+
+        this.joystick = document.createElement('div');
+        this.joystick.id = 'museum-joystick';
+        this.joystick.setAttribute('aria-label', 'Movement joystick');
+
+        this.joystickKnob = document.createElement('div');
+        this.joystickKnob.id = 'museum-joystick-knob';
+
+        this.joystick.appendChild(this.joystickKnob);
+
+        this.pauseButton = document.createElement('button');
+        this.pauseButton.id = 'museum-pause';
+        this.pauseButton.type = 'button';
+        this.pauseButton.setAttribute('aria-label', 'Pause');
+
+        this.pauseButton.appendChild(
+            document.createElement('span')
+        );
+
+        this.pauseButton.appendChild(
+            document.createElement('span')
+        );
+
+        this.mobileControls.appendChild(this.joystick);
+        this.mobileControls.appendChild(this.pauseButton);
+
+        document.body.appendChild(this.mobileControls);
+
+        const instructions = this.overlay.querySelector('p:last-child');
+
+        if (instructions) {
+            instructions.textContent =
+                'Use the joystick to move - Drag the screen to look around';
+        }
+
+        this.attachMobileEvents();
+    }
+
+    attachMobileEvents() {
+        this.joystick.addEventListener('pointerdown', (event) => {
+            if (!this.active) return;
+            if (this.joystickPointerId !== null) return;
+
+            event.preventDefault();
+            event.stopPropagation();
+
+            this.joystickPointerId = event.pointerId;
+
+            this.joystick.setPointerCapture(event.pointerId);
+            this.joystick.classList.add('active');
+
+            this.updateJoystick(
+                event.clientX,
+                event.clientY
+            );
+        });
+
+        this.joystick.addEventListener('pointermove', (event) => {
+            if (event.pointerId !== this.joystickPointerId) {
+                return;
+            }
+
+            event.preventDefault();
+
+            this.updateJoystick(
+                event.clientX,
+                event.clientY
+            );
+        });
+
+        const releaseJoystick = (event) => {
+            if (event.pointerId !== this.joystickPointerId) {
+                return;
+            }
+
+            this.joystickPointerId = null;
+
+            this.resetJoystick();
+        };
+
+        this.joystick.addEventListener(
+            'pointerup',
+            releaseJoystick
+        );
+
+        this.joystick.addEventListener(
+            'pointercancel',
+            releaseJoystick
+        );
+
+        this.joystick.addEventListener(
+            'lostpointercapture',
+            releaseJoystick
+        );
+
+        this.canvas.addEventListener('pointerdown', (event) => {
+            if (!this.active) return;
+            if (this.lookPointerId !== null) return;
+
+            if (
+                event.pointerType !== 'touch' &&
+                event.pointerType !== 'pen'
+            ) {
+                return;
+            }
+
+            event.preventDefault();
+
+            this.lookPointerId = event.pointerId;
+
+            this.lookX = event.clientX;
+            this.lookY = event.clientY;
+
+            this.canvas.setPointerCapture(event.pointerId);
+        });
+
+        this.canvas.addEventListener('pointermove', (event) => {
+            if (event.pointerId !== this.lookPointerId) {
+                return;
+            }
+
+            event.preventDefault();
+
+            const deltaX = event.clientX - this.lookX;
+            const deltaY = event.clientY - this.lookY;
+
+            this.lookX = event.clientX;
+            this.lookY = event.clientY;
+
+            this.updateTouchLook(deltaX, deltaY);
+        });
+
+        const releaseLook = (event) => {
+            if (event.pointerId === this.lookPointerId) {
+                this.lookPointerId = null;
+            }
+        };
+
+        this.canvas.addEventListener(
+            'pointerup',
+            releaseLook
+        );
+
+        this.canvas.addEventListener(
+            'pointercancel',
+            releaseLook
+        );
+
+        this.canvas.addEventListener(
+            'lostpointercapture',
+            releaseLook
+        );
+
+        this.pauseButton.addEventListener('click', () => {
+            this.pause();
+        });
+
+        this.canvas.addEventListener('contextmenu', (event) => {
+            event.preventDefault();
+        });
+
+        this.joystick.addEventListener('contextmenu', (event) => {
+            event.preventDefault();
+        });
+    }
+
+    updateJoystick(clientX, clientY) {
+        const bounds = this.joystick.getBoundingClientRect();
+        const knobBounds = this.joystickKnob.getBoundingClientRect();
+
+        const centerX = bounds.left + bounds.width * 0.5;
+        const centerY = bounds.top + bounds.height * 0.5;
+
+        const radius = Math.max(
+            (bounds.width - knobBounds.width) * 0.5,
+            1
+        );
+
+        let x = (clientX - centerX) / radius;
+        let y = (clientY - centerY) / radius;
+
+        const length = Math.sqrt(x * x + y * y);
+
+        if (length > 1) {
+            x /= length;
+            y /= length;
+        }
+
+        this.joystickKnob.style.transform = `
+            translate(-50%, -50%)
+            translate(${x * radius}px, ${y * radius}px)
+        `;
+
+        const magnitude = Math.min(length, 1);
+        const deadZone = MuseumPlayer.JOYSTICK_DEAD_ZONE;
+
+        if (magnitude <= deadZone) {
+            this.joystickDirection.set(0, 0);
+
+            return;
+        }
+
+        const strength =
+            (magnitude - deadZone) / (1 - deadZone);
+
+        this.joystickDirection
+            .set(x, -y)
+            .normalize()
+            .multiplyScalar(strength);
+    }
+
+    resetJoystick() {
+        this.joystickDirection.set(0, 0);
+
+        if (this.joystick) {
+            this.joystick.classList.remove('active');
+        }
+
+        if (this.joystickKnob) {
+            this.joystickKnob.style.transform =
+                'translate(-50%, -50%)';
+        }
+    }
+
+    updateTouchLook(deltaX, deltaY) {
+        this.lookRotation.setFromQuaternion(
+            this.camera.quaternion,
+            'YXZ'
+        );
+
+        this.lookRotation.y -=
+            deltaX * MuseumPlayer.TOUCH_SENSITIVITY;
+
+        this.lookRotation.x -=
+            deltaY * MuseumPlayer.TOUCH_SENSITIVITY;
+
+        this.lookRotation.x = THREE.MathUtils.clamp(
+            this.lookRotation.x,
+            -Math.PI / 2 + 0.01,
+            Math.PI / 2 - 0.01
+        );
+
+        this.lookRotation.z = 0;
+
+        this.camera.quaternion.setFromEuler(
+            this.lookRotation
+        );
+
+        this.camera.updateMatrixWorld(true);
+    }
+
     attachEvents() {
         this.startButton.addEventListener('click', () => {
             if (!this.loaded) return;
 
-            this.controls.lock();
+            if (this.isMobile) {
+                this.resume();
+            } else {
+                this.controls.lock();
+            }
         });
 
         this.controls.addEventListener('lock', () => {
-            this.keys.clear();
-            this.overlay.hidden = true;
+            this.resume();
         });
 
         this.controls.addEventListener('unlock', () => {
-            this.keys.clear();
-            this.overlay.hidden = false;
-            this.status.textContent = 'Paused';
-            this.startButton.textContent = 'Resume';
+            this.pause();
         });
 
         window.addEventListener('keydown', (event) => {
-            if (!this.controls.isLocked) return;
+            if (!this.active) return;
 
             const key = event.key.toLowerCase();
+
+            if (this.isMobile && key === 'escape') {
+                this.pause();
+
+                return;
+            }
 
             this.keys.add(key);
 
@@ -129,18 +622,24 @@ export class MuseumPlayer {
         });
 
         window.addEventListener('blur', () => {
-            this.keys.clear();
+            this.resetInputs();
+        });
+
+        window.addEventListener('resize', () => {
+            this.resetInputs();
         });
 
         document.addEventListener('visibilitychange', () => {
-            if (document.hidden) {
-                this.keys.clear();
+            if (document.hidden && this.active) {
+                this.pause();
             }
         });
 
         document.addEventListener('pointerlockerror', () => {
+            if (this.isMobile) return;
+
+            this.pause();
             this.status.textContent = 'Unable to capture mouse';
-            this.overlay.hidden = false;
         });
     }
 
@@ -164,11 +663,7 @@ export class MuseumPlayer {
         return keys.some((key) => this.keys.has(key));
     }
 
-    update(delta) {
-        if (!this.loaded || !this.controls.isLocked) {
-            return;
-        }
-
+    updateDesktopDirection() {
         const forward = Number(
             this.isPressed('z', 'w', 'arrowup')
         );
@@ -190,16 +685,43 @@ export class MuseumPlayer {
             forward - backward
         );
 
-        if (this.direction.lengthSq() > 0) {
+        if (this.direction.lengthSq() > 1) {
             this.direction.normalize();
         }
+    }
 
-        const speed = MuseumPlayer.SPEED *
-            (this.isPressed('shift')
-                ? MuseumPlayer.SPRINT_MULTIPLIER
-                : 1);
+    updateMobileDirection() {
+        this.direction.copy(
+            this.joystickDirection
+        );
+    }
+
+    update(delta) {
+        if (!this.loaded || !this.active) {
+            return;
+        }
+
+        if (!this.isMobile && !this.controls.isLocked) {
+            return;
+        }
+
+        let speed = MuseumPlayer.SPEED;
+
+        if (this.isMobile) {
+            this.updateMobileDirection();
+
+            speed *= MuseumPlayer.MOBILE_SPEED_MULTIPLIER;
+        } else {
+            this.updateDesktopDirection();
+
+            if (this.isPressed('shift')) {
+                speed *= MuseumPlayer.SPRINT_MULTIPLIER;
+            }
+        }
 
         const distance = speed * delta;
+
+        this.camera.updateMatrixWorld(true);
 
         this.controls.moveRight(
             this.direction.x * distance

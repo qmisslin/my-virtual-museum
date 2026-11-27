@@ -1,6 +1,7 @@
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { configureGlassMaterial } from './glass.js';
 
 export class Assets {
     static URL = './all.glb';
@@ -89,11 +90,16 @@ export class Assets {
             const materials = originals.map((material) => {
                 if (!material) return material;
                 const copy = material.clone();
-                if (copy.name.toLowerCase() === 'light' && copy.isMeshStandardMaterial) {
+
+                if (
+                    /^light(?:\.|$)/i.test(copy.name.trim()) &&
+                    copy.isMeshStandardMaterial
+                ) {
                     copy.emissive.setHex(Assets.LIGHT_COLOR);
                     copy.emissiveIntensity = Math.max(copy.emissiveIntensity, 3);
                 }
-                return copy;
+
+                return configureGlassMaterial(copy);
             });
             node.material = Array.isArray(node.material) ? materials : materials[0];
             const isLightPathMaterial = materials.some((material) =>
@@ -106,6 +112,25 @@ export class Assets {
             if (isLightPathMaterial || isLightPathGeometry) {
                 node.visible = false;
                 node.userData.isLightPath = true;
+            } else if (node.isMesh) {
+                node.receiveShadow = true;
+
+                node.castShadow = materials.some((material) =>
+                    material &&
+                    !material.userData?.museumGlass &&
+                    !material.transparent &&
+                    !(material.transmission > 0)
+                );
+
+                for (const material of materials) {
+                    if (
+                        material &&
+                        !material.transparent &&
+                        !(material.transmission > 0)
+                    ) {
+                        material.shadowSide = THREE.DoubleSide;
+                    }
+                }
             }
         });
         this.attachSpots(root);
@@ -185,6 +210,13 @@ export class Assets {
             spot.penumbra = 0.45;
             spot.position.copy(start);
             spot.userData.isMuseumSpot = true;
+            spot.visible = false;
+
+            spot.castShadow = true;
+            spot.shadow.mapSize.set(1024, 1024);
+            spot.shadow.camera.near = 0.05;
+            spot.shadow.camera.far = spot.distance;
+            spot.shadow.normalBias = 0.01;
 
             const target = new THREE.Object3D();
             target.name = 'MuseumSpotTarget';

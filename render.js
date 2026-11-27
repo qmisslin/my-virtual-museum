@@ -1,195 +1,300 @@
 
 import * as THREE from 'three';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 export class AtlasRenderer {
-    static PADDING = 4;
-    static AMBIENT_LEVEL = 0.6;
-    static AO_STRENGTH = 0.55;
+    constructor(editor) {
+        this.editor = editor;
 
-    constructor() {
         this.renderer = new THREE.WebGLRenderer({
             antialias: false,
             alpha: true
         });
 
-        this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
-        this.renderer.toneMapping = THREE.NoToneMapping;
-        this.camera = new THREE.Camera();
+        this.renderer.setClearColor(0x000000, 0);
+        this.renderer.shadowMap.autoUpdate = false;
+
+        this.outputPass = new OutputPass();
     }
 
-    materialShader(material, mode) {
-        const texture = (key) => material[key] || null;
+    syncRenderer() {
+        const source = this.editor.renderer;
+        const renderer = this.renderer;
 
-        const transform = (key) => {
-            const map = texture(key);
-            if (map?.matrixAutoUpdate) map.updateMatrix();
-            return map?.matrix?.clone() || new THREE.Matrix3();
+        renderer.outputColorSpace = source.outputColorSpace;
+        renderer.toneMapping = source.toneMapping;
+        renderer.toneMappingExposure = source.toneMappingExposure;
+
+        renderer.shadowMap.enabled = source.shadowMap.enabled;
+        renderer.shadowMap.type = source.shadowMap.type;
+    }
+
+    copyLight(original, stage) {
+        original.updateWorldMatrix(true, false);
+
+        const light = original.clone(false);
+
+        light.position.setFromMatrixPosition(original.matrixWorld);
+        original.getWorldQuaternion(light.quaternion);
+
+        if (original.target) {
+            original.target.updateWorldMatrix(true, false);
+
+            light.target = new THREE.Object3D();
+            light.target.position.setFromMatrixPosition(original.target.matrixWorld);
+
+            stage.add(light.target);
+        }
+
+        if (light.shadow) {
+            light.shadow.autoUpdate = true;
+            light.shadow.needsUpdate = true;
+        }
+
+        stage.add(light);
+
+        return light;
+    }
+
+    createStage() {
+        const stage = new THREE.Scene();
+        const lights = [];
+        const casters = [];
+        const spots = [];
+
+        const root = this.editor.root;
+
+        root.updateMatrixWorld(true);
+
+        stage.environment = root.environment;
+        stage.environmentIntensity = root.environmentIntensity;
+        stage.environmentRotation.copy(root.environmentRotation);
+
+        for (const child of root.children) {
+            if (child.isLight && child.visible) {
+                lights.push(this.copyLight(child, stage));
+            }
+        }
+
+        const canCastShadow = (material) => {
+            if (!material) return false;
+
+            const name = (material.name || '')
+                .trim()
+                .toLowerCase();
+
+            return (
+                !material.userData?.museumGlass &&
+                !/^glass(?:-border)?(?:\.|$)/.test(name) &&
+                !material.transparent &&
+                !(material.transmission > 0)
+            );
         };
 
-        return new THREE.RawShaderMaterial({
-            side: THREE.DoubleSide,
-            depthTest: false,
-            depthWrite: false,
-            transparent: false,
-            uniforms: {
-                uMode: { value: mode },
-                uColor: {
-                    value: material.color?.clone() || new THREE.Color(1, 1, 1)
-                },
-                uEmissive: {
-                    value: material.emissive?.clone() || new THREE.Color(0, 0, 0)
-                },
-                uEmissionStrength: {
-                    value: material.emissiveIntensity ?? 1
-                },
-                uOpacity: {
-                    value: material.opacity ?? 1
-                },
-                uRoughness: {
-                    value: material.roughness ?? 1
-                },
-                uMap: { value: texture('map') },
-                uAlphaMap: { value: texture('alphaMap') },
-                uRoughnessMap: { value: texture('roughnessMap') },
-                uEmissiveMap: { value: texture('emissiveMap') },
-                uHasMap: { value: Boolean(texture('map')) },
-                uHasAlphaMap: { value: Boolean(texture('alphaMap')) },
-                uHasRoughnessMap: { value: Boolean(texture('roughnessMap')) },
-                uHasEmissiveMap: { value: Boolean(texture('emissiveMap')) },
-                uMapTransform: { value: transform('map') },
-                uAlphaTransform: { value: transform('alphaMap') },
-                uRoughnessTransform: { value: transform('roughnessMap') },
-                uEmissiveTransform: { value: transform('emissiveMap') }
-            },
-            vertexShader: `
-        attribute vec2 uv;
-        attribute vec2 uv1;
-        varying vec2 vSourceUv;
+        for (const instance of this.editor.instances) {
+            if (!instance.visible) continue;
 
-        void main() {
-          vSourceUv = uv;
-          gl_Position = vec4(uv1 * 2.0 - 1.0, 0.0, 1.0);
+            // Collect every museum light regardless of editor selection.
+            instance.traverse((node) => {
+                if (node.isSpotLight && node.userData.isMuseumSpot) {
+                    spots.push({
+                        light: node,
+                        position: new THREE.Vector3().setFromMatrixPosition(
+                            node.matrixWorld
+                        )
+                    });
+                }
+            });
+
+            // Collect original geometry for native shadow rendering.
+            instance.traverseVisible((node) => {
+                if (
+                    !node.isMesh ||
+                    !node.castShadow ||
+                    node.userData.isLightPath
+                ) {
+                    return;
+                }
+
+                const material = Array.isArray(node.material)
+                    ? node.material.map((entry) =>
+                        canCastShadow(entry) ? entry : null
+                    )
+                    : canCastShadow(node.material)
+                        ? node.material
+                        : null;
+
+                if (
+                    !material ||
+                    (Array.isArray(material) && !material.some(Boolean))
+                ) {
+                    return;
+                }
+
+                const caster = new THREE.Mesh(
+                    node.geometry,
+                    material
+                );
+
+                caster.matrixAutoUpdate = false;
+                caster.matrix.copy(node.matrixWorld);
+
+                caster.castShadow = true;
+                caster.customDepthMaterial = node.customDepthMaterial;
+                caster.customDistanceMaterial = node.customDistanceMaterial;
+
+                casters.push(caster);
+            });
         }
-      `,
-            fragmentShader: `
-        precision highp float;
 
-        varying vec2 vSourceUv;
-
-        uniform int uMode;
-        uniform vec3 uColor;
-        uniform vec3 uEmissive;
-        uniform float uEmissionStrength;
-        uniform float uOpacity;
-        uniform float uRoughness;
-
-        uniform sampler2D uMap;
-        uniform sampler2D uAlphaMap;
-        uniform sampler2D uRoughnessMap;
-        uniform sampler2D uEmissiveMap;
-
-        uniform bool uHasMap;
-        uniform bool uHasAlphaMap;
-        uniform bool uHasRoughnessMap;
-        uniform bool uHasEmissiveMap;
-
-        uniform mat3 uMapTransform;
-        uniform mat3 uAlphaTransform;
-        uniform mat3 uRoughnessTransform;
-        uniform mat3 uEmissiveTransform;
-
-        void main() {
-          vec4 base = vec4(uColor, uOpacity);
-
-          if (uHasMap) {
-            base *= texture2D(
-              uMap,
-              (uMapTransform * vec3(vSourceUv, 1.0)).xy
-            );
-          }
-
-          if (uHasAlphaMap) {
-            base.a *= texture2D(
-              uAlphaMap,
-              (uAlphaTransform * vec3(vSourceUv, 1.0)).xy
-            ).g;
-          }
-
-          float roughness = uRoughness;
-
-          if (uHasRoughnessMap) {
-            roughness *= texture2D(
-              uRoughnessMap,
-              (uRoughnessTransform * vec3(vSourceUv, 1.0)).xy
-            ).g;
-          }
-
-          vec3 emission = uEmissive * uEmissionStrength;
-
-          if (uHasEmissiveMap) {
-            emission *= texture2D(
-              uEmissiveMap,
-              (uEmissiveTransform * vec3(vSourceUv, 1.0)).xy
-            ).rgb;
-          }
-
-          if (uMode == 0) {
-            float intensity = max(
-              max(emission.r, emission.g),
-              emission.b
-            );
-
-            gl_FragColor = vec4(
-              clamp(base.a, 0.0, 1.0),
-              clamp(roughness, 0.0, 1.0),
-              clamp(intensity, 0.0, 1.0),
-              1.0
-            );
-          } else if (uMode == 1) {
-            gl_FragColor = vec4(
-              clamp(base.rgb, 0.0, 1.0),
-              1.0
-            );
-          } else {
-            gl_FragColor = vec4(
-              clamp(emission, 0.0, 1.0),
-              1.0
-            );
-          }
-        }
-      `
-        });
+        return { stage, lights, casters, spots };
     }
 
-    rasterize(model, width, height, mode) {
-        const stage = new THREE.Scene();
-        const shaders = [];
+    bakeMaterial(source, properties) {
+        const material = source.clone();
 
-        model.traverse((object) => {
-            if (!object.isMesh) return;
+        const faceDirection = source.side === THREE.BackSide
+            ? '-1.0'
+            : '1.0';
 
-            if (
-                !object.geometry.getAttribute('uv') ||
-                !object.geometry.getAttribute('uv1')
-            ) {
-                throw new Error(`Mesh ${object.name} is missing uv/uv1`);
-            }
+        const standard = source.isMeshStandardMaterial;
 
-            const material = Array.isArray(object.material)
-                ? object.material[0]
-                : object.material;
+        if (!standard && !source.isMeshBasicMaterial) {
+            material.dispose();
+            throw new Error(`Unsupported bake material: ${source.type}`);
+        }
 
-            const shader = this.materialShader(material, mode);
-            const mesh = new THREE.Mesh(object.geometry, shader);
+        material.side = THREE.DoubleSide;
+        material.transparent = false;
+        material.blending = THREE.NoBlending;
 
-            mesh.frustumCulled = false;
-            stage.add(mesh);
-            shaders.push(shader);
-        });
+        material.depthTest = false;
+        material.depthWrite = false;
 
+        material.alphaTest = 0;
+        material.alphaHash = false;
+        material.alphaToCoverage = false;
+        material.premultipliedAlpha = false;
+
+        material.dithering = false;
+        material.fog = false;
+        material.toneMapped = false;
+
+        // Refraction is view-dependent and cannot be stored in a surface atlas.
+        if (material.isMeshPhysicalMaterial) {
+            material.transmission = 0;
+        }
+
+        material.customProgramCacheKey = () => {
+            return `museum-uv-${properties}-${faceDirection}`;
+        };
+
+        material.onBeforeCompile = (shader) => {
+            // Preserve source UVs and introduce a dedicated atlas attribute.
+            shader.vertexShader =
+                'attribute vec2 museumBakeUv;\n' +
+                shader.vertexShader;
+
+            // Preserve the real world and view positions used by lighting.
+            // Only replace the final rasterization coordinates.
+            shader.vertexShader = shader.vertexShader.replace(
+                '#include <project_vertex>',
+                `
+                    #include <project_vertex>
+
+                    gl_Position = vec4(
+                        museumBakeUv * 2.0 - 1.0,
+                        0.0,
+                        1.0
+                    );
+                `
+            );
+
+            // UV winding must not determine the physical surface orientation.
+            const normalChunk = THREE.ShaderChunk.normal_fragment_begin
+                .replace(
+                    /float faceDirection\s*=\s*[^;]+;/,
+                    `float faceDirection = ${faceDirection};`
+                )
+                .replace(
+                    'normalize( cross( fdx, fdy ) )',
+                    `normalize( cross( fdx, fdy ) )
+                        * (gl_FrontFacing ? 1.0 : -1.0)
+                        * faceDirection`
+                );
+
+            // Correct derivative-based tangent frames on mirrored UV charts.
+            const tangentChunk = THREE.ShaderChunk.normalmap_pars_fragment.replace(
+                'return mat3( T * scale, B * scale, N );',
+                `
+                    float orientation =
+                        dot(cross(q0, q1), N) < 0.0 ? -1.0 : 1.0;
+
+                    return mat3(
+                        T * scale * orientation,
+                        B * scale * orientation,
+                        N
+                    );
+                `
+            );
+
+            shader.fragmentShader = shader.fragmentShader
+                .replace(
+                    '#include <normal_fragment_begin>',
+                    normalChunk
+                )
+                .replace(
+                    '#include <normalmap_pars_fragment>',
+                    tangentChunk
+                );
+
+            const channels = standard
+                ? `
+                    clamp(roughnessFactor, 0.0, 1.0),
+                    clamp(
+                        max(
+                            max(
+                                totalEmissiveRadiance.r,
+                                totalEmissiveRadiance.g
+                            ),
+                            totalEmissiveRadiance.b
+                        ),
+                        0.0,
+                        1.0
+                    )
+                `
+                : '1.0, 0.0';
+
+            // Alpha is reserved for atlas coverage in both passes.
+            const output = properties
+                ? `
+                    gl_FragColor = vec4(
+                        clamp(diffuseColor.a, 0.0, 1.0),
+                        ${channels},
+                        1.0
+                    );
+                `
+                : `
+                    gl_FragColor = vec4(outgoingLight, 1.0);
+                `;
+
+            shader.fragmentShader = shader.fragmentShader
+                .replace('#include <opaque_fragment>', output)
+                .replace('#include <tonemapping_fragment>', '')
+                .replace('#include <colorspace_fragment>', '');
+        };
+
+        if (!properties && standard) {
+            this.ambientOcclusion?.apply(material);
+        }
+
+        return material;
+    }
+
+    createTarget(width, height, type) {
         const target = new THREE.WebGLRenderTarget(width, height, {
             format: THREE.RGBAFormat,
-            type: THREE.UnsignedByteType,
+            type,
             depthBuffer: false,
             stencilBuffer: false,
             minFilter: THREE.NearestFilter,
@@ -198,35 +303,309 @@ export class AtlasRenderer {
 
         target.texture.colorSpace = THREE.NoColorSpace;
 
+        return target;
+    }
+
+    read(target, width, height) {
         const pixels = new Uint8Array(width * height * 4);
 
-        try {
-            this.renderer.setSize(width, height, false);
-            this.renderer.setRenderTarget(target);
-            this.renderer.setClearColor(0x000000, 0);
-            this.renderer.clear(true, true, true);
-            this.renderer.render(stage, this.camera);
+        this.renderer.readRenderTargetPixels(
+            target,
+            0,
+            0,
+            width,
+            height,
+            pixels
+        );
 
-            this.renderer.readRenderTargetPixels(
-                target,
-                0,
-                0,
-                width,
-                height,
-                pixels
-            );
-        } finally {
-            this.renderer.setRenderTarget(null);
-            target.dispose();
-
-            for (const shader of shaders) shader.dispose();
-        }
-
-        // Direct readback aligns the atlas with glTF top-left UV coordinates.
         return pixels;
     }
 
-    pad(pixels, width, height) {
+    rasterize(model, width, height) {
+        const LIGHT_RADIUS = 5;
+        const MAX_LIGHTS = 8;
+
+        this.syncRenderer();
+
+        const renderer = this.renderer;
+        const camera = this.editor.camera.clone();
+
+        camera.updateMatrixWorld(true);
+
+        const { stage, lights, casters, spots } = this.createStage();
+
+        const groups = new Map();
+        const materials = [];
+        const propertyStage = new THREE.Scene();
+
+        const hdr = this.createTarget(
+            width,
+            height,
+            THREE.HalfFloatType
+        );
+
+        const ldr = this.createTarget(
+            width,
+            height,
+            THREE.UnsignedByteType
+        );
+
+        const shadowTarget = this.createTarget(
+            1,
+            1,
+            THREE.UnsignedByteType
+        );
+
+        const previousAutoClear = renderer.autoClear;
+
+        const removeLight = (light) => {
+            stage.remove(light);
+
+            if (light.target) {
+                stage.remove(light.target);
+            }
+
+            light.shadow?.dispose();
+        };
+
+        try {
+            if (!renderer.extensions.has('EXT_color_buffer_float')) {
+                throw new Error(
+                    'Floating-point render targets are not supported'
+                );
+            }
+
+            model.updateMatrixWorld(true);
+
+            // Group atlas meshes by asset instance.
+            model.traverse((object) => {
+                if (!object.isMesh) return;
+
+                if (object.material.userData?.museumGlass) {
+                    return;
+                }
+
+                const uv = object.geometry.getAttribute('uv1');
+
+                if (!uv) {
+                    throw new Error(`Missing uv1: ${object.name}`);
+                }
+
+                if (Array.isArray(object.material)) {
+                    throw new Error(
+                        `Unexpected material array: ${object.name}`
+                    );
+                }
+
+                const instanceId = object.userData.museumInstanceId;
+
+                if (!instanceId) {
+                    throw new Error(
+                        `Missing instance mapping: ${object.name}`
+                    );
+                }
+
+                if (!groups.has(instanceId)) {
+                    groups.set(instanceId, {
+                        bounds: new THREE.Box3(),
+                        meshes: []
+                    });
+                }
+
+                const group = groups.get(instanceId);
+
+                group.bounds.union(
+                    new THREE.Box3().setFromObject(object)
+                );
+
+                object.geometry.setAttribute('museumBakeUv', uv);
+
+                const shaded = this.bakeMaterial(
+                    object.material,
+                    false
+                );
+
+                const properties = this.bakeMaterial(
+                    object.material,
+                    true
+                );
+
+                materials.push(shaded, properties);
+
+                const mesh = new THREE.Mesh(
+                    object.geometry,
+                    shaded
+                );
+
+                mesh.matrixAutoUpdate = false;
+                mesh.matrix.copy(object.matrixWorld);
+
+                mesh.frustumCulled = false;
+                mesh.receiveShadow = object.receiveShadow;
+
+                group.meshes.push(mesh);
+
+                const propertyMesh = new THREE.Mesh(
+                    object.geometry,
+                    properties
+                );
+
+                propertyMesh.matrixAutoUpdate = false;
+                propertyMesh.matrix.copy(object.matrixWorld);
+                propertyMesh.frustumCulled = false;
+
+                propertyStage.add(propertyMesh);
+            });
+
+            // Clear the shared atlas only once.
+            renderer.setRenderTarget(hdr);
+            renderer.clear(true, true, true);
+            renderer.autoClear = false;
+
+            let processed = 0;
+
+            // Bake each asset independently into the shared atlas.
+            for (const group of groups.values()) {
+                const nearby = spots
+                    .map((entry) => ({
+                        light: entry.light,
+                        distance: group.bounds.distanceToPoint(
+                            entry.position
+                        )
+                    }))
+                    .filter((entry) => {
+                        const range = entry.light.distance > 0
+                            ? entry.light.distance
+                            : Infinity;
+
+                        return entry.distance <= Math.min(
+                            LIGHT_RADIUS,
+                            range
+                        );
+                    })
+                    .sort((a, b) => a.distance - b.distance);
+
+                if (nearby.length > MAX_LIGHTS) {
+                    console.warn(
+                        `[Museum] ${nearby.length} nearby lights, limited to ${MAX_LIGHTS}`
+                    );
+                }
+
+                const selected = nearby.slice(0, MAX_LIGHTS);
+                const localLights = [];
+
+                try {
+                    for (const entry of selected) {
+                        const light = this.copyLight(
+                            entry.light,
+                            stage
+                        );
+
+                        // Ignore the visibility state used by the editor.
+                        light.visible = true;
+
+                        localLights.push(light);
+                    }
+
+                    const hasShadows =
+                        renderer.shadowMap.enabled &&
+                        [...lights, ...localLights].some(
+                            (light) => light.castShadow
+                        );
+
+                    if (hasShadows) {
+                        // All opaque geometry can cast shadows.
+                        for (const caster of casters) {
+                            stage.add(caster);
+                        }
+
+                        // Generate shadow maps without touching the atlas.
+                        renderer.setRenderTarget(shadowTarget);
+                        renderer.clear(true, true, true);
+
+                        renderer.shadowMap.needsUpdate = true;
+
+                        renderer.render(stage, camera);
+
+                        renderer.shadowMap.needsUpdate = false;
+
+                        for (const caster of casters) {
+                            stage.remove(caster);
+                        }
+                    }
+
+                    // Render only the current asset into its UV islands.
+                    for (const mesh of group.meshes) {
+                        stage.add(mesh);
+                    }
+
+                    renderer.setRenderTarget(hdr);
+                    renderer.render(stage, camera);
+
+                    processed++;
+
+                    console.info(
+                        `[Museum] Baked ${processed}/${groups.size} assets with ${localLights.length} local lights`
+                    );
+                } finally {
+                    for (const mesh of group.meshes) {
+                        stage.remove(mesh);
+                    }
+
+                    for (const caster of casters) {
+                        stage.remove(caster);
+                    }
+
+                    for (const light of localLights) {
+                        removeLight(light);
+                    }
+
+                    renderer.shadowMap.needsUpdate = false;
+                }
+            }
+
+            // Apply tone mapping to the complete lighting atlas.
+            this.outputPass.render(renderer, ldr, hdr);
+
+            const diffuse = this.read(
+                ldr,
+                width,
+                height
+            );
+
+            // Material properties do not require lighting.
+            renderer.setRenderTarget(ldr);
+            renderer.clear(true, true, true);
+
+            renderer.render(propertyStage, camera);
+
+            const properties = this.read(
+                ldr,
+                width,
+                height
+            );
+
+            return { diffuse, properties };
+        } finally {
+            renderer.autoClear = previousAutoClear;
+            renderer.setRenderTarget(null);
+            renderer.shadowMap.needsUpdate = false;
+
+            hdr.dispose();
+            ldr.dispose();
+            shadowTarget.dispose();
+
+            for (const material of materials) {
+                material.dispose();
+            }
+
+            for (const light of lights) {
+                removeLight(light);
+            }
+        }
+    }
+
+    pad(pixels, width, height, padding) {
         const count = width * height;
         const distance = new Int16Array(count).fill(-1);
         const source = new Int32Array(count);
@@ -249,7 +628,7 @@ export class AtlasRenderer {
             const current = queue[head++];
             const distanceFromIsland = distance[current];
 
-            if (distanceFromIsland >= AtlasRenderer.PADDING) continue;
+            if (distanceFromIsland >= padding) continue;
 
             const x = current % width;
             const y = Math.floor(current / width);
@@ -281,78 +660,70 @@ export class AtlasRenderer {
         return output;
     }
 
-    composeDiffuse(albedo, emission, result) {
-        const { width, height } = result;
-        const output = new Uint8Array(albedo.length);
+    async generate(model, width, height, padding) {
+        const { AmbientOcclusionBaker } = await import('./ao.js');
 
-        for (let i = 0; i < width * height; i++) {
-            const pixel = i * 4;
+        this.ambientOcclusion = AmbientOcclusionBaker.build(
+            this.editor,
+            this.renderer
+        );
 
-            if (!albedo[pixel + 3]) continue;
+        let raw;
 
-            const light = i * 3;
-            const hasLightmapSample = Boolean(result.coverage[i]);
-
-            const ao = hasLightmapSample
-                ? THREE.MathUtils.clamp(result.ao[i], 0, 1)
-                : 1;
-
-            const ambient = AtlasRenderer.AMBIENT_LEVEL *
-                (1 - AtlasRenderer.AO_STRENGTH * (1 - ao));
-
-            for (let channel = 0; channel < 3; channel++) {
-                const base = albedo[pixel + channel] / 255;
-                const emitted = emission[pixel + channel] / 255;
-
-                const irradiance = hasLightmapSample
-                    ? Math.max(0, result.lightmap[light + channel])
-                    : 0;
-
-                // AO affects ambient illumination only.
-                const linear = Math.max(
-                    0,
-                    base * (ambient + irradiance) + emitted
-                );
-
-                const toneMapped = linear / (1 + linear);
-
-                const srgb = toneMapped <= 0.0031308
-                    ? 12.92 * toneMapped
-                    : 1.055 * Math.pow(toneMapped, 1 / 2.4) - 0.055;
-
-                output[pixel + channel] = Math.round(
-                    255 * THREE.MathUtils.clamp(srgb, 0, 1)
-                );
-            }
-
-            output[pixel + 3] = 255;
+        try {
+            raw = this.rasterize(model, width, height);
+        } finally {
+            this.ambientOcclusion?.dispose();
+            this.ambientOcclusion = null;
         }
 
-        return output;
-    }
-
-    async generate(model, result) {
-        const { width, height } = result;
-
-        const properties = this.rasterize(model, width, height, 0);
-        const albedo = this.rasterize(model, width, height, 1);
-        const emission = this.rasterize(model, width, height, 2);
-
-        // Dilate the final shaded pixels, not the unlit albedo.
         const diffuse = this.pad(
-            this.composeDiffuse(albedo, emission, result),
+            raw.diffuse,
+            width,
+            height,
+            padding
+        );
+
+        const properties = this.pad(
+            raw.properties,
+            width,
+            height,
+            padding
+        );
+
+        // Preserve the existing PNG layout while embedding opacity in the GLB.
+        const rgba = diffuse.slice();
+
+        for (let i = 0; i < rgba.length; i += 4) {
+            rgba[i + 3] = properties[i];
+        }
+
+        const [diffusePNG, materialPNG] = await Promise.all([
+            this.encodePNG(width, height, diffuse, false),
+            this.encodePNG(width, height, properties, true)
+        ]);
+
+        const texture = new THREE.DataTexture(
+            rgba,
             width,
             height
         );
 
-        const material = this.pad(properties, width, height);
+        texture.name = 'MuseumBakedDiffuse';
+        texture.channel = 1;
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.flipY = false;
 
-        const [diffusePNG, materialPNG] = await Promise.all([
-            this.encodePNG(width, height, diffuse, false),
-            this.encodePNG(width, height, material, true)
-        ]);
+        texture.magFilter = THREE.LinearFilter;
+        texture.minFilter = THREE.LinearMipmapLinearFilter;
 
-        return { diffusePNG, materialPNG };
+        texture.generateMipmaps = true;
+        texture.needsUpdate = true;
+
+        return {
+            images: { diffusePNG, materialPNG },
+            texture
+        };
     }
 
     crc32(bytes) {
@@ -362,7 +733,8 @@ export class AtlasRenderer {
             crc ^= value;
 
             for (let i = 0; i < 8; i++) {
-                crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+                crc = (crc >>> 1) ^
+                    (crc & 1 ? 0xedb88320 : 0);
             }
         }
 
@@ -391,11 +763,16 @@ export class AtlasRenderer {
     }
 
     async encodePNG(width, height, pixels, linear) {
-        const rows = new Uint8Array(height * (1 + width * 4));
+        const rows = new Uint8Array(
+            height * (1 + width * 4)
+        );
 
         for (let y = 0; y < height; y++) {
             rows.set(
-                pixels.subarray(y * width * 4, (y + 1) * width * 4),
+                pixels.subarray(
+                    y * width * 4,
+                    (y + 1) * width * 4
+                ),
                 y * (width * 4 + 1) + 1
             );
         }
@@ -437,10 +814,13 @@ export class AtlasRenderer {
             colorProfile,
             this.chunk('IDAT', compressed),
             this.chunk('IEND', new Uint8Array())
-        ], { type: 'image/png' });
+        ], {
+            type: 'image/png'
+        });
     }
 
     dispose() {
+        this.outputPass.dispose();
         this.renderer.dispose();
     }
 }

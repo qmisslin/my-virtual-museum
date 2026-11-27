@@ -22,6 +22,9 @@ export class MuseumScene {
         this.renderer.outputColorSpace = THREE.SRGBColorSpace;
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
         this.renderer.toneMappingExposure = 1.1;
+
+        this.renderer.shadowMap.enabled = true;
+        this.renderer.shadowMap.type = THREE.PCFShadowMap;
         this.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 500);
         this.target = new THREE.Vector3();
         this.camera.position.set(17, 50, 17);
@@ -257,10 +260,50 @@ export class MuseumScene {
     }
 
     setSelection(roots) {
-        this.selection = roots.filter((root) => this.instances.includes(root));
-        this.primaryOutline.selectedObjects = this.selection.length ? [this.selection.at(-1)] : [];
+        this.selection = roots.filter(
+            (root) => this.instances.includes(root)
+        );
+
+        const selected = new Set(this.selection);
+        const maxLights = 8;
+
+        let activeLights = 0;
+
+        for (const instance of this.instances) {
+            const isSelected = selected.has(instance);
+
+            instance.traverse((node) => {
+                if (!node.isSpotLight || !node.userData.isMuseumSpot) {
+                    return;
+                }
+
+                const enabled = isSelected && activeLights < maxLights;
+
+                if (!enabled && node.visible && node.shadow) {
+                    node.shadow.dispose();
+                    node.shadow.map = null;
+                    node.shadow.mapPass = null;
+                }
+
+                if (enabled) {
+                    activeLights++;
+
+                    if (node.shadow) {
+                        node.shadow.needsUpdate = true;
+                    }
+                }
+
+                node.visible = enabled;
+            });
+        }
+
+        this.primaryOutline.selectedObjects = this.selection.length
+            ? [this.selection.at(-1)]
+            : [];
+
         this.otherOutline.selectedObjects = this.selection.slice(0, -1);
         this.hoverOutline.selectedObjects = [];
+
         this.updateGizmo();
         this.onUpdate();
     }
@@ -299,12 +342,21 @@ export class MuseumScene {
         for (const root of this.selection) {
             this.root.remove(root);
             this.instances.splice(this.instances.indexOf(root), 1);
+
             root.traverse((node) => {
+                node.shadow?.dispose();
                 node.geometry?.dispose();
-                const materials = Array.isArray(node.material) ? node.material : [node.material];
-                for (const material of materials) material?.dispose();
+
+                const materials = Array.isArray(node.material)
+                    ? node.material
+                    : [node.material];
+
+                for (const material of materials) {
+                    material?.dispose();
+                }
             });
         }
+
         this.setSelection([]);
         this.changed();
     }
@@ -329,7 +381,10 @@ export class MuseumScene {
         if (!this.assets.templates.has(id)) return;
         const ghost = this.assets.instantiate(id);
         ghost.traverse((node) => {
+            if (node.isLight) node.castShadow = false;
             if (!node.isMesh) return;
+
+            node.castShadow = false;
             const originals = Array.isArray(node.material) ? node.material : [node.material];
             const materials = originals.map((m) => {
                 const copy = m.clone();

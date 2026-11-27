@@ -2,35 +2,19 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { LightmapBaker, SceneCompiler } from 'three-gpu-baker';
-import { generateAtlas, prepareCoreScene } from 'three-gpu-baker/core';
+import { LightmapBaker } from 'three-gpu-baker';
 import { AtlasRenderer } from './render.js';
-
-class MuseumAtlasCompiler extends SceneCompiler {
-    compile(scene, options) {
-        const atlas = generateAtlas(scene.triangles, options.width, options.height, {
-            ...options,
-            uvMode: 'preserve'
-        });
-
-        // Preserve existing UVs and enable conservative coverage for small charts.
-        atlas.mode = 'generate';
-
-        return prepareCoreScene(scene, options, atlas);
-    }
-}
+import { getGlassType } from './glass.js';
 
 export class MuseumIO {
-    static ATLAS_SIZE = 512;
-    static PADDING = 4;
-    static SAMPLES_GPU = 512;
-    static SAMPLES_CPU = 64;
+    static ATLAS_SIZE = 4096;
+    static PADDING = 8;
 
     constructor(editor, assets, report) {
         this.editor = editor;
         this.assets = assets;
         this.report = report;
-        this.atlasRenderer = new AtlasRenderer();
+        this.atlasRenderer = new AtlasRenderer(editor);
         this.atlasCache = null;
         this.bakeCache = null;
         this.pendingAtlas = null;
@@ -72,6 +56,7 @@ export class MuseumIO {
                 if (!id || !this.assets.templates.has(id)) return;
 
                 const key = node.userData?.instanceId || node.uuid;
+
                 if (!collected.has(key)) {
                     collected.set(key, {
                         assetId: id,
@@ -87,7 +72,10 @@ export class MuseumIO {
         }
 
         const valid = instances.filter((entry) => this.assets.templates.has(entry.assetId));
-        if (!valid.length) throw new Error('No known asset instances found in this GLB');
+
+        if (!valid.length) {
+            throw new Error('No known asset instances found in this GLB');
+        }
 
         this.editor.clear();
 
@@ -109,16 +97,6 @@ export class MuseumIO {
         this.report(`${valid.length} assets imported`);
     }
 
-    isTransparent(material) {
-        return Boolean(material && (
-            material.transparent ||
-            (material.opacity ?? 1) < 0.9999 ||
-            material.alphaMap ||
-            (material.alphaTest ?? 0) > 0 ||
-            (material.transmission ?? 0) > 0
-        ));
-    }
-
     prepareAtlasSource() {
         const source = new THREE.Group();
         const references = new Map();
@@ -126,7 +104,7 @@ export class MuseumIO {
         for (const instance of this.editor.instances) {
             instance.updateWorldMatrix(true, true);
 
-            instance.traverse((original) => {
+            instance.traverseVisible((original) => {
                 if (!original.isMesh || original.userData.isLightPath) return;
 
                 const materials = Array.isArray(original.material)
@@ -163,6 +141,7 @@ export class MuseumIO {
         if (!Array.isArray(original.material)) return original.material;
 
         const offset = triangleIndex * 3;
+
         const group = original.geometry.groups.find(
             (item) => offset >= item.start && offset < item.start + item.count
         );
@@ -170,100 +149,52 @@ export class MuseumIO {
         return original.material[group?.materialIndex ?? 0];
     }
 
-
-    createExportMaterial() {
-        if (!this.sharedExportMaterial) {
-            this.sharedExportMaterial = new THREE.MeshStandardMaterial({
-                name: 'MuseumWhite',
-                color: 0xffffff,
-                emissive: 0x000000,
-                roughness: 1,
-                metalness: 0,
-                opacity: 1,
-                transparent: false,
-                side: THREE.DoubleSide
-            });
-        }
-
-        return this.sharedExportMaterial;
-    }
-
-
-    bakeMaterial(material) {
-        return new THREE.MeshStandardMaterial({
-            name: material.name,
-            color: material.color?.clone() || new THREE.Color(0xffffff),
-            emissive: material.emissive?.clone() || new THREE.Color(0x000000),
-            emissiveIntensity: material.emissiveIntensity ?? 1,
-            metalness: material.metalness ?? 0,
-            roughness: material.roughness ?? 1,
-            map: material.map || null,
-            emissiveMap: material.emissiveMap || null,
+    createExportMaterial(material) {
+        const exported = new THREE.MeshBasicMaterial({
+            name: material.name || 'MuseumBaked',
+            color: 0xffffff,
             side: material.side === THREE.BackSide
                 ? THREE.DoubleSide
-                : (material.side ?? THREE.FrontSide)
+                : material.side,
+            transparent: material.transparent,
+            alphaTest: material.alphaTest,
+            depthWrite: !material.transparent,
+            toneMapped: false
         });
-    }
 
+        if (/^light(?:\.|$)/i.test(material.name.trim())) {
+            exported.userData.museumGlow = true;
 
-    copySpots(target) {
-        let count = 0;
+            exported.userData.museumGlowColor =
+                material.emissive?.getHex() ?? 0xffd36b;
 
-        for (const instance of this.editor.instances) {
-            instance.updateWorldMatrix(true, true);
-
-            instance.traverse((node) => {
-                if (!node.isSpotLight || !node.userData.isMuseumSpot) return;
-
-                const light = new THREE.SpotLight(node.color, node.intensity);
-
-                light.name = node.name;
-                light.distance = node.distance;
-                light.angle = node.angle;
-                light.penumbra = node.penumbra;
-                light.decay = node.decay;
-                light.position.setFromMatrixPosition(node.matrixWorld);
-
-                const aim = new THREE.Object3D();
-
-                node.target.updateWorldMatrix(true, false);
-                aim.position.setFromMatrixPosition(node.target.matrixWorld);
-
-                light.target = aim;
-                target.add(light, aim);
-
-                count++;
-            });
+            exported.userData.museumGlowIntensity =
+                material.emissiveIntensity ?? 1;
         }
 
-        console.info(`[Museum] ${count} spotlights submitted to baker`);
-
-        if (count === 0) {
-            console.warn(
-                '[Museum] No spotlights found. Check light-path materials and Blender GLB Loose Edges export.'
-            );
-        }
-
-        return count;
+        return exported;
     }
-
 
     disposeAtlas(cache) {
         if (!cache) return;
+
+        const geometries = new Set();
+        const materials = new Set();
 
         for (const root of [cache.model, cache.output]) {
             root.traverse((node) => {
                 if (!node.isMesh) return;
 
-                node.geometry.dispose();
+                geometries.add(node.geometry);
 
-                const materials = Array.isArray(node.material)
-                    ? node.material
-                    : [node.material];
-
-                for (const material of materials) material?.dispose();
+                for (const material of [].concat(node.material)) {
+                    if (material) materials.add(material);
+                }
             });
         }
+
+        for (const geometry of geometries) geometry.dispose();
+        for (const material of materials) material.dispose();
     }
 
     async ensureAtlas() {
@@ -282,7 +213,9 @@ export class MuseumIO {
                 throw new Error('The scene changed during UV generation; retry export');
             }
 
+            this.bakeCache?.texture.dispose();
             this.disposeAtlas(this.atlasCache);
+
             this.atlasCache = cache;
             this.bakeCache = null;
 
@@ -293,10 +226,15 @@ export class MuseumIO {
     }
 
     async buildAtlas(version) {
-        if (!this.editor.instances.length) throw new Error('The scene is empty');
+        if (!this.editor.instances.length) {
+            throw new Error('The scene is empty');
+        }
 
         const { source, references } = this.prepareAtlasSource();
-        if (!references.size) throw new Error('No exportable meshes found');
+
+        if (!references.size) {
+            throw new Error('No exportable meshes found');
+        }
 
         const size = MuseumIO.ATLAS_SIZE;
 
@@ -309,13 +247,14 @@ export class MuseumIO {
             height: size,
             padding: MuseumIO.PADDING,
             samples: 1,
-            maxMemoryMB: 512
+            maxMemoryMB: 1024 * 8
         });
 
         let model;
 
         try {
             this.report('Generating UV atlas...');
+
             await baker.prepare(source);
             model = await baker.createModel();
         } finally {
@@ -333,11 +272,13 @@ export class MuseumIO {
         }
 
         const output = new THREE.Group();
+
         output.name = 'My Virtual Museum';
         output.userData.museum = this.manifest();
 
         const groups = new Map();
         const entries = [];
+        const materials = new Map();
 
         for (const instance of this.editor.instances) {
             const group = new THREE.Group();
@@ -345,6 +286,7 @@ export class MuseumIO {
             group.name = instance.userData.assetId;
             group.userData.assetId = instance.userData.assetId;
             group.userData.instanceId = instance.userData.instanceId;
+
             group.position.copy(instance.position);
             group.quaternion.copy(instance.quaternion);
             group.scale.copy(instance.scale);
@@ -352,6 +294,8 @@ export class MuseumIO {
             output.add(group);
             groups.set(instance, group);
         }
+
+        model.updateMatrixWorld(true);
 
         for (const mesh of model.children) {
             if (!mesh.isMesh) continue;
@@ -364,29 +308,59 @@ export class MuseumIO {
             }
 
             const originalMaterial = this.sourceMaterial(reference, mapping.triangle);
+
             if (!originalMaterial) {
                 throw new Error(`Missing material for ${mesh.name}`);
             }
 
-            const previous = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            const previous = Array.isArray(mesh.material)
+                ? mesh.material
+                : [mesh.material];
+
             for (const material of previous) material?.dispose();
 
+            const glassType = getGlassType(originalMaterial);
+
+            if (glassType && !originalMaterial.isMeshStandardMaterial) {
+                throw new Error(
+                    `Glass material must be PBR: ${originalMaterial.name} (${originalMaterial.type})`
+                );
+            }
+
             mesh.material = originalMaterial.clone();
+            mesh.receiveShadow = reference.original.receiveShadow;
+            mesh.userData.museumInstanceId = reference.instance.userData.instanceId;
 
-            entries.push({
-                mesh,
-                instance: reference.instance,
-                material: originalMaterial
-            });
+            if (glassType) {
+                mesh.material.userData.museumGlass = glassType;
+            }
 
-            // Keep the original atlas model in world space for lighting and rasterization.
             const geometry = mesh.geometry.clone();
+
+            geometry.applyMatrix4(mesh.matrixWorld);
             geometry.applyMatrix4(reference.instance.matrixWorld.clone().invert());
 
-            // Export geometry and both UV channels, without any embedded texture.
+            if (!glassType) {
+                geometry.deleteAttribute('color');
+            }
+
+            if (!materials.has(originalMaterial)) {
+                let material;
+
+                if (glassType) {
+                    material = originalMaterial.clone();
+                    material.userData.museumGlass = glassType;
+                    material.envMap = null;
+                } else {
+                    material = this.createExportMaterial(originalMaterial);
+                }
+
+                materials.set(originalMaterial, material);
+            }
+
             const exported = new THREE.Mesh(
                 geometry,
-                this.createExportMaterial(originalMaterial)
+                materials.get(originalMaterial)
             );
 
             exported.name = mesh.name;
@@ -394,21 +368,11 @@ export class MuseumIO {
             exported.userData.instanceId = reference.instance.userData.instanceId;
 
             groups.get(reference.instance).add(exported);
+
+            entries.push({ exported });
         }
 
         return { version, model, output, entries };
-    }
-
-    emptyBakeResult(size) {
-        const count = size * size;
-
-        return {
-            width: size,
-            height: size,
-            lightmap: new Float32Array(count * 3),
-            ao: new Float32Array(count).fill(1),
-            coverage: new Uint8Array(count)
-        };
     }
 
     async ensureTextures() {
@@ -423,10 +387,12 @@ export class MuseumIO {
             const cache = await this.pendingBake;
 
             if (atlas.version !== this.editor.revision) {
+                cache.texture.dispose();
                 throw new Error('The scene changed during baking; retry export');
             }
 
             this.bakeCache = cache;
+
             return cache;
         } finally {
             this.pendingBake = null;
@@ -434,138 +400,32 @@ export class MuseumIO {
     }
 
     async buildTextures(atlas) {
-        const lighting = new THREE.Group();
-        let opaqueCount = 0;
+        this.report('Rasterizing lighting and shadows...');
 
-        for (const { mesh, material } of atlas.entries) {
-            if (this.isTransparent(material)) continue;
+        const { images, texture } = await this.atlasRenderer.generate(
+            atlas.model,
+            MuseumIO.ATLAS_SIZE,
+            MuseumIO.ATLAS_SIZE,
+            MuseumIO.PADDING
+        );
 
-            const litMesh = new THREE.Mesh(
-                mesh.geometry,
-                this.bakeMaterial(material)
-            );
+        for (const { exported } of atlas.entries) {
+            if (exported.material.userData.museumGlass) continue;
 
-            litMesh.frustumCulled = false;
-            lighting.add(litMesh);
-            opaqueCount++;
+            exported.material.map = texture;
+            exported.material.needsUpdate = true;
         }
-
-        lighting.add(new THREE.AmbientLight(0xffffff, 0.45));
-        this.copySpots(lighting);
-
-        const size = MuseumIO.ATLAS_SIZE;
-        let result = this.emptyBakeResult(size);
-
-        try {
-            if (opaqueCount) {
-                const gpu = Boolean(navigator.gpu);
-
-                const baker = new LightmapBaker({
-                    backend: gpu ? 'tsl' : 'cpu',
-                    uvMode: 'preserve',
-                    sourceUVChannel: 0,
-                    lightmapUVChannel: 1,
-                    width: size,
-                    height: size,
-                    samples: gpu ? MuseumIO.SAMPLES_GPU : MuseumIO.SAMPLES_CPU,
-                    bounces: 2,
-                    padding: MuseumIO.PADDING,
-                    maxMemoryMB: 512
-                }, new MuseumAtlasCompiler());
-
-                try {
-                    this.report('Preparing lightmap...');
-
-                    await baker.prepare(lighting);
-
-                    await baker.bake({
-                        onProgress: (progress) => {
-                            this.report(`Baking ${Math.round(progress.fraction * 100)}%`);
-                        }
-                    });
-
-
-                    const { denoiseSpatial } = await import('three-gpu-baker');
-
-                    this.report('Denoising lightmap...');
-
-                    result = await baker.getResult({
-                        denoise: {
-                            type: 'museum-atrous',
-
-                            async run(raw) {
-                                const indirect = await denoiseSpatial(raw, {
-                                    type: 'atrous',
-                                    channels: ['indirect', 'ao'],
-                                    iterations: 4,
-                                    normalPower: 32,
-                                    positionSigma: 0.25,
-                                    colorSigma: 1
-                                });
-
-                                const directInput = {
-                                    ...raw,
-                                    direct: new Float32Array(raw.direct.length),
-                                    indirect: raw.direct.slice()
-                                };
-
-                                const direct = await denoiseSpatial(directInput, {
-                                    type: 'atrous',
-                                    channels: ['indirect'],
-                                    iterations: 3,
-                                    normalPower: 48,
-                                    positionSigma: 0.15,
-                                    colorSigma: 0.65
-                                });
-
-                                const filteredDirect = direct.indirect;
-                                const lightmap = new Float32Array(raw.lightmap.length);
-
-                                for (let i = 0; i < lightmap.length; i++) {
-                                    lightmap[i] = filteredDirect[i] + indirect.indirect[i];
-                                }
-
-                                return {
-                                    ...indirect,
-                                    direct: filteredDirect,
-                                    lightmap,
-                                    metadata: {
-                                        ...indirect.metadata,
-                                        denoiser: {
-                                            type: 'museum-atrous',
-                                            channels: ['direct', 'indirect', 'ao'],
-                                            directIterations: 3,
-                                            indirectIterations: 4
-                                        }
-                                    }
-                                };
-                            }
-                        },
-                        padding: true
-                    });
-
-                } finally {
-                    await baker.dispose();
-                }
-            }
-        } finally {
-            lighting.traverse((node) => {
-                if (node.isMesh) node.material.dispose();
-            });
-        }
-
-        this.report('Rasterizing diffuse and material atlases...');
-
-        const images = await this.atlasRenderer.generate(atlas.model, result);
 
         return {
             version: atlas.version,
-            images
+            output: atlas.output,
+            images,
+            texture
         };
     }
 
     async exportGLB() {
-        const { output } = await this.ensureAtlas();
+        const { output } = await this.ensureTextures();
 
         this.report('Encoding GLB...');
 
@@ -608,9 +468,12 @@ export class MuseumIO {
     }
 
     dispose() {
+        this.bakeCache?.texture.dispose();
         this.disposeAtlas(this.atlasCache);
+
         this.atlasCache = null;
         this.bakeCache = null;
+
         this.atlasRenderer.dispose();
     }
 }

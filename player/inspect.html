@@ -1,0 +1,1912 @@
+<!doctype html>
+<html lang="en">
+
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+        <title>Museum GLB Inspector</title>
+
+        <link rel="icon" href="data:,">
+
+        <style>
+            :root {
+                color-scheme: dark;
+                font-family: Arial, sans-serif;
+                background: #141414;
+                color: #eee;
+            }
+
+            * {
+                box-sizing: border-box;
+            }
+
+            body {
+                margin: 0;
+                padding: 24px;
+            }
+
+            main {
+                max-width: 1600px;
+                margin: auto;
+            }
+
+            h1 {
+                font-size: 26px;
+                font-weight: 500;
+            }
+
+            h2 {
+                margin-top: 36px;
+                font-size: 18px;
+                font-weight: 500;
+            }
+
+            p {
+                color: #aaa;
+                line-height: 1.5;
+            }
+
+            button,
+            input {
+                font: inherit;
+            }
+
+            button {
+                padding: 10px 16px;
+                background: #303030;
+                border: 1px solid #555;
+                border-radius: 6px;
+                color: #fff;
+                cursor: pointer;
+            }
+
+            button:hover {
+                background: #444;
+            }
+
+            button:disabled {
+                opacity: 0.4;
+                cursor: default;
+            }
+
+            .toolbar {
+                display: flex;
+                flex-wrap: wrap;
+                align-items: center;
+                gap: 12px;
+            }
+
+            .summary {
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+                gap: 12px;
+                margin-top: 24px;
+            }
+
+            .metric {
+                padding: 18px;
+                background: #202020;
+                border: 1px solid #353535;
+                border-radius: 8px;
+            }
+
+            .metric-label {
+                font-size: 13px;
+                color: #aaa;
+            }
+
+            .metric-value {
+                margin-top: 10px;
+                font-size: 26px;
+            }
+
+            .table-container {
+                overflow-x: auto;
+                border: 1px solid #353535;
+                border-radius: 8px;
+            }
+
+            table {
+                width: 100%;
+                border-collapse: collapse;
+                font-size: 13px;
+                white-space: nowrap;
+            }
+
+            th,
+            td {
+                padding: 12px;
+                border-bottom: 1px solid #303030;
+                text-align: left;
+            }
+
+            th {
+                background: #252525;
+                color: #bbb;
+            }
+
+            tr:last-child td {
+                border-bottom: none;
+            }
+
+            tbody tr:hover {
+                background: #242424;
+            }
+
+            .bar {
+                display: flex;
+                height: 24px;
+                overflow: hidden;
+                margin-top: 16px;
+                border-radius: 5px;
+                background: #303030;
+            }
+
+            .legend {
+                display: flex;
+                flex-wrap: wrap;
+                gap: 16px;
+                margin-top: 12px;
+                font-size: 13px;
+            }
+
+            .legend-item {
+                display: flex;
+                align-items: center;
+                gap: 7px;
+            }
+
+            .swatch {
+                width: 12px;
+                height: 12px;
+                border-radius: 2px;
+            }
+
+            .images {
+                display: grid;
+                grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+                gap: 16px;
+            }
+
+            .image-card {
+                min-width: 0;
+                overflow: hidden;
+                background: #202020;
+                border: 1px solid #353535;
+                border-radius: 8px;
+            }
+
+            .image-card img {
+                display: block;
+                width: 100%;
+                aspect-ratio: 1;
+                object-fit: contain;
+                background: #080808;
+                cursor: zoom-in;
+            }
+
+            .image-info {
+                padding: 14px;
+                overflow-wrap: anywhere;
+            }
+
+            .image-info strong {
+                display: block;
+                margin-bottom: 8px;
+            }
+
+            .image-info div {
+                margin-top: 5px;
+                font-size: 12px;
+                color: #aaa;
+            }
+
+            .warning {
+                color: #e4b775;
+            }
+
+            .success {
+                color: #89cba1;
+            }
+
+            pre {
+                padding: 16px;
+                background: #202020;
+                border: 1px solid #353535;
+                border-radius: 6px;
+                white-space: pre-wrap;
+                overflow-wrap: anywhere;
+                font-size: 12px;
+            }
+
+            dialog {
+                max-width: 95vw;
+                max-height: 95vh;
+                padding: 12px;
+                background: #161616;
+                border: 1px solid #555;
+                border-radius: 8px;
+            }
+
+            dialog::backdrop {
+                background: rgba(0, 0, 0, 0.85);
+            }
+
+            dialog img {
+                display: block;
+                max-width: 90vw;
+                max-height: 80vh;
+                object-fit: contain;
+            }
+
+            dialog button {
+                margin-bottom: 12px;
+            }
+
+            @media (max-width: 600px) {
+                body {
+                    padding: 12px;
+                }
+
+                .images {
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                    gap: 8px;
+                }
+            }
+        </style>
+    </head>
+
+    <body>
+        <main>
+            <h1>Museum GLB Inspector</h1>
+
+            <div class="toolbar">
+                <button id="reload">Reload museum.glb</button>
+
+                <input id="file" type="file" accept=".glb">
+
+                <button id="copy" disabled>Copy JSON report</button>
+            </div>
+
+            <p id="status">Loading museum.glb...</p>
+
+            <div id="content" hidden>
+                <div id="summary" class="summary"></div>
+
+                <h2>File size breakdown</h2>
+
+                <div id="size-bar" class="bar"></div>
+                <div id="size-legend" class="legend"></div>
+
+                <h2>Storage details</h2>
+                <div id="storage-table" class="table-container"></div>
+
+                <h2>Diagnostics</h2>
+                <div id="diagnostics"></div>
+
+                <h2>Lightmaps</h2>
+                <div id="lightmaps" class="images"></div>
+
+                <h2>Lightmap assignments</h2>
+                <div id="assignments-table" class="table-container"></div>
+
+                <h2>Meshes and geometry reuse</h2>
+                <div id="meshes-table" class="table-container"></div>
+
+                <h2>GPU instancing batches</h2>
+                <div id="instances-table" class="table-container"></div>
+
+                <h2>Duplicate geometry definitions</h2>
+                <div id="duplicate-meshes-table" class="table-container"></div>
+
+                <h2>Duplicate binary geometry data</h2>
+                <div id="duplicate-accessors-table" class="table-container"></div>
+
+                <h2>Materials</h2>
+                <div id="materials-table" class="table-container"></div>
+
+                <h2>Original textures</h2>
+                <div id="textures" class="images"></div>
+
+                <h2>Duplicate embedded images</h2>
+                <div id="duplicate-images-table" class="table-container"></div>
+
+                <h2>JSON report</h2>
+                <pre id="report"></pre>
+            </div>
+        </main>
+
+        <dialog id="preview">
+            <button id="close-preview">Close</button>
+            <img id="preview-image" alt="Texture preview">
+        </dialog>
+
+        <script type="module">
+            const LIGHTMAP_EXTENSION = 'EXT_museum_lightmap';
+            const INSTANCING_EXTENSION = 'EXT_mesh_gpu_instancing';
+
+            const COMPONENT_BYTES = {
+                5120: 1,
+                5121: 1,
+                5122: 2,
+                5123: 2,
+                5125: 4,
+                5126: 4
+            };
+
+            const TYPE_COMPONENTS = {
+                SCALAR: 1,
+                VEC2: 2,
+                VEC3: 3,
+                VEC4: 4
+            };
+
+            const PNG_TYPES = {
+                0: 'Grayscale',
+                2: 'RGB',
+                3: 'Indexed',
+                4: 'Grayscale + Alpha',
+                6: 'RGBA'
+            };
+
+            const COLORS = [
+                '#7199bd',
+                '#c6a064',
+                '#80ad91',
+                '#aa91c4',
+                '#888888'
+            ];
+
+            const $ = (id) => document.getElementById(id);
+
+            const sum = (values) => values.reduce(
+                (total, value) => total + value,
+                0
+            );
+
+            let currentReport = null;
+            let objectURLs = [];
+            let requestId = 0;
+
+            function formatBytes(bytes) {
+                if (bytes >= 1024 ** 2) {
+                    return `${(bytes / 1024 ** 2).toFixed(2)} MiB`;
+                }
+
+                if (bytes >= 1024) {
+                    return `${(bytes / 1024).toFixed(1)} KiB`;
+                }
+
+                return `${bytes} B`;
+            }
+
+            function parseGLB(buffer) {
+                const view = new DataView(buffer);
+
+                if (
+                    buffer.byteLength < 12 ||
+                    view.getUint32(0, true) !== 0x46546c67
+                ) {
+                    throw new Error('Invalid GLB header');
+                }
+
+                const version = view.getUint32(4, true);
+                const length = view.getUint32(8, true);
+
+                if (version !== 2) {
+                    throw new Error(`Unsupported GLB version: ${version}`);
+                }
+
+                if (length !== buffer.byteLength) {
+                    throw new Error('Invalid GLB file length');
+                }
+
+                let offset = 12;
+                let json = null;
+                let jsonBytes = 0;
+                let bin = new Uint8Array();
+
+                while (offset + 8 <= length) {
+                    const chunkLength = view.getUint32(offset, true);
+                    const chunkType = view.getUint32(offset + 4, true);
+
+                    offset += 8;
+
+                    if (offset + chunkLength > length) {
+                        throw new Error('Invalid GLB chunk length');
+                    }
+
+                    const data = new Uint8Array(
+                        buffer,
+                        offset,
+                        chunkLength
+                    );
+
+                    if (chunkType === 0x4e4f534a) {
+                        json = JSON.parse(
+                            new TextDecoder().decode(data)
+                        );
+
+                        jsonBytes = chunkLength;
+                    } else if (chunkType === 0x004e4942) {
+                        bin = data;
+                    }
+
+                    offset += chunkLength;
+                }
+
+                if (!json) {
+                    throw new Error('Missing GLB JSON chunk');
+                }
+
+                return {
+                    json,
+                    bin,
+                    jsonBytes,
+                    totalBytes: length,
+                    overheadBytes: length - jsonBytes - bin.byteLength
+                };
+            }
+
+            function getBufferView(glb, index) {
+                const definition = glb.json.bufferViews?.[index];
+
+                if (!definition || definition.buffer !== 0) {
+                    return null;
+                }
+
+                const offset = definition.byteOffset ?? 0;
+                const length = definition.byteLength;
+
+                if (
+                    offset < 0 ||
+                    length < 0 ||
+                    offset + length > glb.bin.byteLength
+                ) {
+                    return null;
+                }
+
+                return glb.bin.subarray(
+                    offset,
+                    offset + length
+                );
+            }
+
+            function getAccessorData(glb, index) {
+                const accessor = glb.json.accessors?.[index];
+
+                if (
+                    !accessor ||
+                    accessor.sparse ||
+                    accessor.bufferView === undefined
+                ) {
+                    return null;
+                }
+
+                const definition =
+                    glb.json.bufferViews[accessor.bufferView];
+
+                if (definition.extensions?.EXT_meshopt_compression) {
+                    return null;
+                }
+
+                const source = getBufferView(
+                    glb,
+                    accessor.bufferView
+                );
+
+                const componentBytes =
+                    COMPONENT_BYTES[accessor.componentType];
+
+                const components =
+                    TYPE_COMPONENTS[accessor.type];
+
+                if (!source || !componentBytes || !components) {
+                    return null;
+                }
+
+                const elementBytes = componentBytes * components;
+                const stride = definition.byteStride ?? elementBytes;
+                const offset = accessor.byteOffset ?? 0;
+                const count = accessor.count;
+
+                const end = count
+                    ? offset + (count - 1) * stride + elementBytes
+                    : offset;
+
+                if (
+                    stride < elementBytes ||
+                    offset < 0 ||
+                    end > source.byteLength
+                ) {
+                    return null;
+                }
+
+                if (stride === elementBytes) {
+                    return source.subarray(
+                        offset,
+                        offset + count * elementBytes
+                    );
+                }
+
+                const packed = new Uint8Array(
+                    count * elementBytes
+                );
+
+                for (let i = 0; i < count; i++) {
+                    const start = offset + i * stride;
+
+                    packed.set(
+                        source.subarray(
+                            start,
+                            start + elementBytes
+                        ),
+                        i * elementBytes
+                    );
+                }
+
+                return packed;
+            }
+
+            function hashBytes(bytes) {
+                let hash = 2166136261;
+
+                for (const value of bytes) {
+                    hash = Math.imul(
+                        hash ^ value,
+                        16777619
+                    );
+                }
+
+                return (hash >>> 0).toString(16);
+            }
+
+            function equalBytes(a, b) {
+                if (a.byteLength !== b.byteLength) {
+                    return false;
+                }
+
+                for (let i = 0; i < a.byteLength; i++) {
+                    if (a[i] !== b[i]) return false;
+                }
+
+                return true;
+            }
+
+            class BinaryGroups {
+                constructor() {
+                    this.buckets = new Map();
+                    this.groups = [];
+                }
+
+                add(index, bytes, metadata = '') {
+                    const key = [
+                        metadata,
+                        bytes.byteLength,
+                        hashBytes(bytes)
+                    ].join(':');
+
+                    if (!this.buckets.has(key)) {
+                        this.buckets.set(key, []);
+                    }
+
+                    const bucket = this.buckets.get(key);
+
+                    let group = bucket.find(
+                        (entry) => equalBytes(entry.bytes, bytes)
+                    );
+
+                    if (!group) {
+                        group = {
+                            id: this.groups.length,
+                            bytes,
+                            indices: []
+                        };
+
+                        bucket.push(group);
+                        this.groups.push(group);
+                    }
+
+                    group.indices.push(index);
+
+                    return group.id;
+                }
+            }
+
+            function getTextureSource(texture) {
+                return (
+                    texture?.extensions?.KHR_texture_basisu?.source ??
+                    texture?.extensions?.EXT_texture_webp?.source ??
+                    texture?.source
+                );
+            }
+
+            function getImageData(glb, index) {
+                const definition = glb.json.images?.[index];
+
+                if (!definition) return null;
+
+                if (definition.bufferView !== undefined) {
+                    return getBufferView(
+                        glb,
+                        definition.bufferView
+                    );
+                }
+
+                if (definition.uri?.startsWith('data:')) {
+                    const comma = definition.uri.indexOf(',');
+
+                    if (!definition.uri.slice(0, comma).includes(';base64')) {
+                        return null;
+                    }
+
+                    return Uint8Array.from(
+                        atob(definition.uri.slice(comma + 1)),
+                        (character) => character.charCodeAt(0)
+                    );
+                }
+
+                return null;
+            }
+
+            function inspectPNG(bytes) {
+                if (
+                    !bytes ||
+                    bytes.length < 33 ||
+                    bytes[0] !== 137 ||
+                    bytes[1] !== 80 ||
+                    bytes[2] !== 78 ||
+                    bytes[3] !== 71
+                ) {
+                    return null;
+                }
+
+                const view = new DataView(
+                    bytes.buffer,
+                    bytes.byteOffset,
+                    bytes.byteLength
+                );
+
+                const colorType = bytes[25];
+
+                return {
+                    width: view.getUint32(16),
+                    height: view.getUint32(20),
+                    bitDepth: bytes[24],
+                    colorType,
+                    colorFormat: PNG_TYPES[colorType] ?? 'Unknown',
+                    monochrome: colorType === 0
+                };
+            }
+
+            function collectLightmaps(json) {
+                const pages = [];
+
+                const extension =
+                    json.extensions?.[LIGHTMAP_EXTENSION];
+
+                if (Array.isArray(extension?.textures)) {
+                    extension.textures.forEach((texture, page) => {
+                        pages.push({
+                            page,
+                            texture: texture.index,
+                            texCoord: texture.texCoord ?? 1,
+                            encoding: texture.encoding ??
+                                extension.encoding ??
+                                'rgb',
+                            intensity: extension.intensity ?? 1
+                        });
+                    });
+
+                    return pages;
+                }
+
+                const seen = new Set();
+
+                for (const material of json.materials ?? []) {
+                    const legacy =
+                        material.extensions?.[LIGHTMAP_EXTENSION];
+
+                    if (!legacy?.lightMap) continue;
+
+                    const index = legacy.lightMap.index;
+
+                    if (seen.has(index)) continue;
+
+                    seen.add(index);
+
+                    pages.push({
+                        page: pages.length,
+                        texture: index,
+                        texCoord: legacy.lightMap.texCoord ?? 1,
+                        encoding: 'legacy-rgb',
+                        intensity: legacy.intensity ?? 1
+                    });
+                }
+
+                return pages;
+            }
+
+            function getAccessorStorageKey(json, index) {
+                const accessor = json.accessors[index];
+                const view = json.bufferViews[accessor.bufferView];
+
+                return [
+                    view.buffer,
+                    (view.byteOffset ?? 0) +
+                    (accessor.byteOffset ?? 0),
+                    accessor.count,
+                    view.byteStride ?? 0,
+                    accessor.componentType,
+                    accessor.type
+                ].join(':');
+            }
+
+            function inspect(glb) {
+                const { json, bin } = glb;
+
+                const nodes = json.nodes ?? [];
+                const meshes = json.meshes ?? [];
+                const materials = json.materials ?? [];
+                const textures = json.textures ?? [];
+                const images = json.images ?? [];
+                const accessors = json.accessors ?? [];
+                const bufferViews = json.bufferViews ?? [];
+
+                const warnings = [];
+
+                const meshReferences = new Map();
+                const geometryAccessors = new Set();
+                const instanceAccessors = new Set();
+
+                const instances = [];
+                const assignments = [];
+
+                const lightmaps = collectLightmaps(json);
+
+                const lightmapTextureIds = new Set(
+                    lightmaps.map((page) => page.texture)
+                );
+
+                const lightmapImageIds = new Set(
+                    lightmaps.map((page) =>
+                        getTextureSource(textures[page.texture])
+                    ).filter(Number.isInteger)
+                );
+
+                for (const mesh of meshes) {
+                    for (const primitive of mesh.primitives ?? []) {
+                        for (const index of Object.values(primitive.attributes ?? {})) {
+                            geometryAccessors.add(index);
+                        }
+
+                        if (primitive.indices !== undefined) {
+                            geometryAccessors.add(primitive.indices);
+                        }
+
+                        for (const target of primitive.targets ?? []) {
+                            for (const index of Object.values(target)) {
+                                geometryAccessors.add(index);
+                            }
+                        }
+
+                        if (primitive.extensions?.KHR_draco_mesh_compression) {
+                            warnings.push(
+                                'Draco-compressed geometry cannot be compared without decoding.'
+                            );
+                        }
+                    }
+                }
+
+                let meshNodes = 0;
+                let regularNodes = 0;
+                let gpuInstances = 0;
+                let instancingBatches = 0;
+
+                nodes.forEach((node, nodeIndex) => {
+                    if (node.mesh === undefined) return;
+
+                    meshNodes++;
+
+                    const extension =
+                        node.extensions?.[INSTANCING_EXTENSION];
+
+                    const attributes = extension?.attributes ?? {};
+
+                    let count = 1;
+
+                    if (extension) {
+                        instancingBatches++;
+
+                        const counts = Object.values(attributes)
+                            .map((index) => accessors[index]?.count ?? 0);
+
+                        count = counts[0] ?? 0;
+                        gpuInstances += count;
+
+                        for (const index of Object.values(attributes)) {
+                            instanceAccessors.add(index);
+                        }
+
+                        if (counts.some((value) => value !== count)) {
+                            warnings.push(
+                                `Node ${nodeIndex}: inconsistent instance accessor counts.`
+                            );
+                        }
+
+                        instances.push({
+                            node: nodeIndex,
+                            name: node.name ?? '',
+                            mesh: node.mesh,
+                            count,
+                            page: node.extras?.museumLightmapPage ?? null,
+                            hasScale: attributes._LIGHTMAP_SCALE !== undefined,
+                            hasOffset: attributes._LIGHTMAP_OFFSET !== undefined,
+                            attributes
+                        });
+                    } else {
+                        regularNodes++;
+                    }
+
+                    if (!meshReferences.has(node.mesh)) {
+                        meshReferences.set(node.mesh, {
+                            nodes: 0,
+                            copies: 0,
+                            gpuInstances: 0
+                        });
+                    }
+
+                    const references = meshReferences.get(node.mesh);
+
+                    references.nodes++;
+                    references.copies += count;
+
+                    if (extension) {
+                        references.gpuInstances += count;
+                    }
+
+                    const page = node.extras?.museumLightmapPage;
+
+                    if (Number.isInteger(page)) {
+                        const hasUV1 = (meshes[node.mesh]?.primitives ?? [])
+                            .every((primitive) =>
+                                primitive.attributes?.TEXCOORD_1 !== undefined
+                            );
+
+                        const hasTransform = extension
+                            ? (
+                                attributes._LIGHTMAP_SCALE !== undefined &&
+                                attributes._LIGHTMAP_OFFSET !== undefined
+                            )
+                            : (
+                                Array.isArray(node.extras.lightmapScale) &&
+                                Array.isArray(node.extras.lightmapOffset)
+                            );
+
+                        const validPage = lightmaps.some(
+                            (entry) => entry.page === page
+                        );
+
+                        if (!validPage || !hasUV1 || !hasTransform) {
+                            warnings.push(
+                                `Node ${nodeIndex}: incomplete lightmap assignment.`
+                            );
+                        }
+
+                        assignments.push({
+                            node: nodeIndex,
+                            name: node.name ?? '',
+                            mesh: node.mesh,
+                            page,
+                            count,
+                            instanced: Boolean(extension),
+                            hasUV1,
+                            hasTransform,
+                            validPage
+                        });
+                    }
+                });
+
+                const accessorGroups = new BinaryGroups();
+                const accessorSignatures = new Map();
+
+                let skippedAccessors = 0;
+
+                for (const index of geometryAccessors) {
+                    const bytes = getAccessorData(glb, index);
+                    const accessor = accessors[index];
+
+                    if (!bytes) {
+                        skippedAccessors++;
+
+                        accessorSignatures.set(
+                            index,
+                            `unreadable-${index}`
+                        );
+
+                        continue;
+                    }
+
+                    const metadata = [
+                        accessor.componentType,
+                        accessor.type,
+                        accessor.count,
+                        Boolean(accessor.normalized)
+                    ].join(':');
+
+                    accessorSignatures.set(
+                        index,
+                        accessorGroups.add(
+                            index,
+                            bytes,
+                            metadata
+                        )
+                    );
+                }
+
+                const duplicateAccessors = [];
+
+                for (const group of accessorGroups.groups) {
+                    if (group.indices.length < 2) continue;
+
+                    const locations = new Set(
+                        group.indices.map((index) =>
+                            getAccessorStorageKey(json, index)
+                        )
+                    );
+
+                    duplicateAccessors.push({
+                        accessors: group.indices,
+                        definitions: group.indices.length,
+                        distinctStorageLocations: locations.size,
+                        bytesPerCopy: group.bytes.byteLength,
+                        redundantPayloadBytes:
+                            group.bytes.byteLength *
+                            Math.max(0, locations.size - 1)
+                    });
+                }
+
+                duplicateAccessors.sort(
+                    (a, b) =>
+                        b.redundantPayloadBytes -
+                        a.redundantPayloadBytes
+                );
+
+                const geometryGroups = new Map();
+
+                const meshRows = meshes.map((mesh, index) => {
+                    let vertices = 0;
+                    let triangles = 0;
+
+                    const ids = new Set();
+                    const usedMaterials = new Set();
+
+                    const signature = JSON.stringify(
+                        (mesh.primitives ?? []).map((primitive) => {
+                            const attributes = Object.entries(
+                                primitive.attributes ?? {}
+                            ).sort(
+                                ([a], [b]) => a.localeCompare(b)
+                            );
+
+                            for (const [, accessor] of attributes) {
+                                ids.add(accessor);
+                            }
+
+                            if (primitive.indices !== undefined) {
+                                ids.add(primitive.indices);
+                            }
+
+                            if (primitive.material !== undefined) {
+                                usedMaterials.add(primitive.material);
+                            }
+
+                            const vertexCount =
+                                accessors[primitive.attributes?.POSITION]?.count ?? 0;
+
+                            const indexCount =
+                                accessors[primitive.indices]?.count ?? vertexCount;
+
+                            vertices += vertexCount;
+
+                            if ((primitive.mode ?? 4) === 4) {
+                                triangles += Math.floor(indexCount / 3);
+                            }
+
+                            return {
+                                mode: primitive.mode ?? 4,
+                                attributes: attributes.map(
+                                    ([name, accessor]) => [
+                                        name,
+                                        accessorSignatures.get(accessor)
+                                    ]
+                                ),
+                                indices: primitive.indices === undefined
+                                    ? null
+                                    : accessorSignatures.get(primitive.indices),
+                                targets: (primitive.targets ?? []).map(
+                                    (target) => Object.entries(target)
+                                        .sort(([a], [b]) => a.localeCompare(b))
+                                        .map(([name, accessor]) => [
+                                            name,
+                                            accessorSignatures.get(accessor)
+                                        ])
+                                )
+                            };
+                        })
+                    );
+
+                    if (!geometryGroups.has(signature)) {
+                        geometryGroups.set(signature, []);
+                    }
+
+                    geometryGroups.get(signature).push(index);
+
+                    const refs = meshReferences.get(index);
+
+                    return {
+                        index,
+                        name: mesh.name ?? '',
+                        primitives: mesh.primitives?.length ?? 0,
+                        vertices,
+                        triangles,
+                        nodes: refs?.nodes ?? 0,
+                        copies: refs?.copies ?? 0,
+                        gpuInstances: refs?.gpuInstances ?? 0,
+                        materials: [...usedMaterials],
+                        accessors: [...ids],
+                        geometryBytes: sum(
+                            [...ids].map((id) =>
+                                getAccessorData(glb, id)?.byteLength ?? 0
+                            )
+                        )
+                    };
+                });
+
+                const duplicateMeshes = [...geometryGroups.values()]
+                    .filter((group) => group.length > 1)
+                    .map((group) => ({
+                        meshes: group,
+                        names: group.map((index) =>
+                            meshes[index].name ?? `Mesh ${index}`
+                        ),
+                        sharedAccessorReferences: group.every(
+                            (index) =>
+                                JSON.stringify(
+                                    meshRows[index].accessors
+                                ) === JSON.stringify(
+                                    meshRows[group[0]].accessors
+                                )
+                        )
+                    }));
+
+                const materialUsage = new Map();
+
+                for (const mesh of meshes) {
+                    for (const primitive of mesh.primitives ?? []) {
+                        if (primitive.material === undefined) continue;
+
+                        materialUsage.set(
+                            primitive.material,
+                            (materialUsage.get(primitive.material) ?? 0) + 1
+                        );
+                    }
+                }
+
+                const materialGroups = new Map();
+
+                const materialRows = materials.map((material, index) => {
+                    const { name, extras, ...properties } = material;
+
+                    const signature = JSON.stringify(properties);
+
+                    if (!materialGroups.has(signature)) {
+                        materialGroups.set(signature, []);
+                    }
+
+                    materialGroups.get(signature).push(index);
+
+                    return {
+                        index,
+                        name: name ?? '',
+                        references: materialUsage.get(index) ?? 0,
+                        baseColorTexture:
+                            material.pbrMetallicRoughness?.baseColorTexture?.index ?? null,
+                        normalTexture:
+                            material.normalTexture?.index ?? null,
+                        emissiveTexture:
+                            material.emissiveTexture?.index ?? null,
+                        alphaMode: material.alphaMode ?? 'OPAQUE'
+                    };
+                });
+
+                const duplicateMaterials = [...materialGroups.values()]
+                    .filter((group) => group.length > 1);
+
+                const imageGroups = new BinaryGroups();
+
+                const imageRows = images.map((image, index) => {
+                    const bytes = getImageData(glb, index);
+                    const png = inspectPNG(bytes);
+
+                    if (bytes) {
+                        imageGroups.add(index, bytes);
+                    }
+
+                    const references = textures
+                        .map((texture, textureIndex) => ({
+                            texture,
+                            textureIndex
+                        }))
+                        .filter(({ texture }) =>
+                            getTextureSource(texture) === index
+                        )
+                        .map(({ textureIndex }) => textureIndex);
+
+                    return {
+                        index,
+                        name: image.name ??
+                            textures[references[0]]?.name ??
+                            `Image ${index}`,
+                        bytes: bytes?.byteLength ?? 0,
+                        mimeType: image.mimeType ?? 'Unknown',
+                        bufferView: image.bufferView ?? null,
+                        textures: references,
+                        lightmap: lightmapImageIds.has(index),
+                        png
+                    };
+                });
+
+                const duplicateImages = imageGroups.groups
+                    .filter((group) => group.indices.length > 1)
+                    .map((group) => {
+                        const storage = new Set(
+                            group.indices.map((index) => {
+                                const image = images[index];
+
+                                if (image.bufferView === undefined) {
+                                    return `uri-${index}`;
+                                }
+
+                                const view = bufferViews[image.bufferView];
+
+                                return [
+                                    view.buffer,
+                                    view.byteOffset ?? 0,
+                                    view.byteLength
+                                ].join(':');
+                            })
+                        );
+
+                        return {
+                            images: group.indices,
+                            copies: group.indices.length,
+                            distinctStorageLocations: storage.size,
+                            bytesPerCopy: group.bytes.byteLength,
+                            redundantPayloadBytes:
+                                group.bytes.byteLength *
+                                Math.max(0, storage.size - 1)
+                        };
+                    });
+
+                const geometryViews = new Set(
+                    [...geometryAccessors]
+                        .map((index) => accessors[index]?.bufferView)
+                        .filter(Number.isInteger)
+                );
+
+                const instanceViews = new Set(
+                    [...instanceAccessors]
+                        .map((index) => accessors[index]?.bufferView)
+                        .filter(Number.isInteger)
+                );
+
+                const lightmapViews = new Set(
+                    [...lightmapImageIds]
+                        .map((index) => images[index]?.bufferView)
+                        .filter(Number.isInteger)
+                );
+
+                const imageViews = new Set(
+                    images.map((image) => image.bufferView)
+                        .filter(Number.isInteger)
+                );
+
+                const categories = [
+                    {
+                        name: 'Geometry',
+                        views: geometryViews,
+                        bytes: 0
+                    },
+                    {
+                        name: 'Instance attributes',
+                        views: instanceViews,
+                        bytes: 0
+                    },
+                    {
+                        name: 'Lightmaps',
+                        views: lightmapViews,
+                        bytes: 0
+                    },
+                    {
+                        name: 'Original textures',
+                        views: imageViews,
+                        bytes: 0
+                    }
+                ];
+
+                // Partition binary byte ranges without counting overlaps twice.
+                const intervals = [];
+
+                for (const [index, view] of bufferViews.entries()) {
+                    if (view.buffer !== 0) continue;
+
+                    const start = view.byteOffset ?? 0;
+                    const end = start + view.byteLength;
+
+                    if (start < 0 || end > bin.byteLength) continue;
+
+                    const category = categories.findIndex(
+                        (entry) => entry.views.has(index)
+                    );
+
+                    if (category < 0) continue;
+
+                    intervals.push({
+                        start,
+                        end,
+                        category
+                    });
+                }
+
+                const boundaries = [...new Set(
+                    intervals.flatMap(
+                        (interval) => [
+                            interval.start,
+                            interval.end
+                        ]
+                    )
+                )].sort((a, b) => a - b);
+
+                for (let i = 0; i + 1 < boundaries.length; i++) {
+                    const start = boundaries[i];
+                    const end = boundaries[i + 1];
+
+                    const owners = intervals.filter(
+                        (interval) =>
+                            interval.start <= start &&
+                            interval.end >= end
+                    );
+
+                    if (!owners.length) continue;
+
+                    const category = Math.min(
+                        ...owners.map((owner) => owner.category)
+                    );
+
+                    categories[category].bytes += end - start;
+                }
+
+                const classifiedBytes = sum(
+                    categories.map((category) => category.bytes)
+                );
+
+                const storage = categories.map(
+                    ({ name, bytes }) => ({ name, bytes })
+                );
+
+                storage.push({
+                    name: 'JSON, headers and other data',
+                    bytes: glb.totalBytes - classifiedBytes
+                });
+
+                const redundantGeometryBytes = sum(
+                    duplicateAccessors.map(
+                        (group) => group.redundantPayloadBytes
+                    )
+                );
+
+                const redundantImageBytes = sum(
+                    duplicateImages.map(
+                        (group) => group.redundantPayloadBytes
+                    )
+                );
+
+                const manifest = nodes.find(
+                    (node) =>
+                        node.extras?.museum?.format ===
+                        'my-virtual-museum'
+                )?.extras?.museum;
+
+                if (!instancingBatches) {
+                    warnings.push('No GPU instancing batches found.');
+                }
+
+                if (redundantGeometryBytes > 0) {
+                    warnings.push(
+                        `Potential duplicate geometry payload: ${formatBytes(redundantGeometryBytes)}.`
+                    );
+                }
+
+                if (redundantImageBytes > 0) {
+                    warnings.push(
+                        `Duplicate embedded image payload: ${formatBytes(redundantImageBytes)}.`
+                    );
+                }
+
+                if (skippedAccessors) {
+                    warnings.push(
+                        `${skippedAccessors} geometry accessors could not be compared.`
+                    );
+                }
+
+                for (const page of lightmaps) {
+                    const imageIndex = getTextureSource(
+                        textures[page.texture]
+                    );
+
+                    const image = imageRows[imageIndex];
+
+                    page.image = imageIndex;
+                    page.bytes = image?.bytes ?? 0;
+                    page.png = image?.png ?? null;
+
+                    page.assignedNodes = assignments.filter(
+                        (entry) => entry.page === page.page
+                    ).length;
+
+                    page.assignedCopies = sum(
+                        assignments
+                            .filter((entry) => entry.page === page.page)
+                            .map((entry) => entry.count)
+                    );
+                }
+
+                return {
+                    summary: {
+                        fileBytes: glb.totalBytes,
+                        jsonBytes: glb.jsonBytes,
+                        binBytes: bin.byteLength,
+                        headerBytes: glb.overheadBytes,
+
+                        manifestInstances: manifest?.instances?.length ?? null,
+
+                        manifestBytes: manifest
+                            ? new TextEncoder().encode(
+                                JSON.stringify(manifest)
+                            ).byteLength
+                            : 0,
+
+                        nodes: nodes.length,
+                        meshNodes,
+                        regularNodes,
+                        uniqueMeshDefinitions: meshes.length,
+                        uniqueGeometrySignatures: geometryGroups.size,
+
+                        sharedMeshDefinitions: [...meshReferences.values()]
+                            .filter((entry) => entry.copies > 1).length,
+
+                        instancingBatches,
+                        gpuInstances,
+                        totalMeshCopies: regularNodes + gpuInstances,
+
+                        geometryAccessors: geometryAccessors.size,
+                        materials: materials.length,
+                        textures: textures.length,
+                        images: images.length,
+                        lightmaps: lightmaps.length,
+
+                        duplicateMeshGroups: duplicateMeshes.length,
+                        duplicateAccessorGroups: duplicateAccessors.length,
+                        duplicateMaterialGroups: duplicateMaterials.length,
+                        duplicateImageGroups: duplicateImages.length,
+
+                        potentialRedundantGeometryBytes: redundantGeometryBytes,
+                        redundantImageBytes
+                    },
+
+                    storage,
+                    lightmaps,
+                    assignments,
+                    meshes: meshRows,
+                    instances,
+                    materials: materialRows,
+                    images: imageRows,
+                    duplicateMeshes,
+                    duplicateAccessors,
+                    duplicateMaterials,
+                    duplicateImages,
+                    warnings: [...new Set(warnings)]
+                };
+            }
+
+            function renderTable(id, headers, rows) {
+                const container = $(id);
+
+                container.replaceChildren();
+
+                const table = document.createElement('table');
+                const thead = table.createTHead();
+                const header = thead.insertRow();
+
+                for (const name of headers) {
+                    const cell = document.createElement('th');
+
+                    cell.textContent = name;
+
+                    header.appendChild(cell);
+                }
+
+                const tbody = table.createTBody();
+
+                for (const values of rows) {
+                    const row = tbody.insertRow();
+
+                    for (const value of values) {
+                        const cell = row.insertCell();
+
+                        cell.textContent =
+                            value === null || value === undefined
+                                ? '—'
+                                : Array.isArray(value)
+                                    ? value.join(', ')
+                                    : String(value);
+                    }
+                }
+
+                if (!rows.length) {
+                    const cell = tbody.insertRow().insertCell();
+
+                    cell.colSpan = headers.length;
+                    cell.textContent = 'No entries';
+                }
+
+                container.appendChild(table);
+            }
+
+            function renderMetric(label, value) {
+                const metric = document.createElement('div');
+                metric.className = 'metric';
+
+                const title = document.createElement('div');
+                title.className = 'metric-label';
+                title.textContent = label;
+
+                const content = document.createElement('div');
+                content.className = 'metric-value';
+                content.textContent = value ?? '—';
+
+                metric.append(title, content);
+
+                $('summary').appendChild(metric);
+            }
+
+            function renderStorage(report) {
+                $('size-bar').replaceChildren();
+                $('size-legend').replaceChildren();
+
+                report.storage.forEach((entry, index) => {
+                    const percentage =
+                        entry.bytes / report.summary.fileBytes * 100;
+
+                    const color = COLORS[index % COLORS.length];
+
+                    const segment = document.createElement('div');
+
+                    segment.style.width = `${percentage}%`;
+                    segment.style.background = color;
+                    segment.title = `${entry.name}: ${percentage.toFixed(1)}%`;
+
+                    $('size-bar').appendChild(segment);
+
+                    const legend = document.createElement('div');
+
+                    legend.className = 'legend-item';
+
+                    const swatch = document.createElement('span');
+
+                    swatch.className = 'swatch';
+                    swatch.style.background = color;
+
+                    legend.append(
+                        swatch,
+                        document.createTextNode(
+                            `${entry.name}: ${formatBytes(entry.bytes)}`
+                        )
+                    );
+
+                    $('size-legend').appendChild(legend);
+                });
+
+                renderTable(
+                    'storage-table',
+                    ['Category', 'Bytes', 'Size', 'Percentage'],
+                    report.storage.map((entry) => [
+                        entry.name,
+                        entry.bytes,
+                        formatBytes(entry.bytes),
+                        `${(
+                            entry.bytes /
+                            report.summary.fileBytes *
+                            100
+                        ).toFixed(2)}%`
+                    ])
+                );
+            }
+
+            function renderImage(container, glb, image, title, metadata = []) {
+                const card = document.createElement('div');
+                card.className = 'image-card';
+
+                const bytes = getImageData(glb, image.index);
+
+                const info = document.createElement('div');
+                info.className = 'image-info';
+
+                const heading = document.createElement('strong');
+                heading.textContent = title;
+
+                info.appendChild(heading);
+
+                const details = [
+                    `Image #${image.index}`,
+                    `Size: ${formatBytes(image.bytes)}`,
+                    `Textures: ${image.textures.join(', ')}`,
+                    image.mimeType,
+                    ...metadata
+                ];
+
+                if (image.png) {
+                    details.push(
+                        `${image.png.width} × ${image.png.height}`,
+                        `${image.png.colorFormat}, ${image.png.bitDepth} bits`
+                    );
+                }
+
+                for (const detail of details) {
+                    const line = document.createElement('div');
+                    line.textContent = detail;
+                    info.appendChild(line);
+                }
+
+                if (bytes) {
+                    const url = URL.createObjectURL(
+                        new Blob([bytes], {
+                            type: image.mimeType
+                        })
+                    );
+
+                    objectURLs.push(url);
+
+                    const preview = document.createElement('img');
+
+                    preview.src = url;
+                    preview.alt = title;
+                    preview.loading = 'lazy';
+
+                    preview.addEventListener('click', () => {
+                        $('preview-image').src = url;
+                        $('preview').showModal();
+                    });
+
+                    preview.addEventListener('load', () => {
+                        if (!image.png) {
+                            const dimensions = document.createElement('div');
+
+                            dimensions.textContent =
+                                `${preview.naturalWidth} × ${preview.naturalHeight}`;
+
+                            info.appendChild(dimensions);
+                        }
+                    });
+
+                    preview.addEventListener('error', () => {
+                        preview.remove();
+
+                        const message = document.createElement('div');
+
+                        message.textContent =
+                            'Image format not supported by the browser';
+
+                        info.appendChild(message);
+                    });
+
+                    card.appendChild(preview);
+                }
+
+                card.appendChild(info);
+                container.appendChild(card);
+            }
+
+            function renderReport(glb, report) {
+                const s = report.summary;
+
+                $('summary').replaceChildren();
+
+                renderMetric('GLB size', formatBytes(s.fileBytes));
+                renderMetric('Module instances', s.manifestInstances);
+                renderMetric('Mesh definitions', s.uniqueMeshDefinitions);
+                renderMetric('Unique geometry signatures', s.uniqueGeometrySignatures);
+                renderMetric('Shared mesh definitions', s.sharedMeshDefinitions);
+                renderMetric('Rendered mesh copies', s.totalMeshCopies);
+                renderMetric('GPU instances', s.gpuInstances);
+                renderMetric('Instancing batches', s.instancingBatches);
+                renderMetric('Materials', s.materials);
+                renderMetric('Textures', s.textures);
+                renderMetric('Embedded images', s.images);
+                renderMetric('Lightmaps', s.lightmaps);
+                renderMetric('Potential duplicate geometry', formatBytes(
+                    s.potentialRedundantGeometryBytes
+                ));
+                renderMetric('Duplicate image payload', formatBytes(
+                    s.redundantImageBytes
+                ));
+                renderMetric('Manifest size', formatBytes(s.manifestBytes));
+
+                renderStorage(report);
+
+                $('diagnostics').replaceChildren();
+
+                if (!report.warnings.length) {
+                    const message = document.createElement('p');
+
+                    message.className = 'success';
+                    message.textContent =
+                        'No obvious storage or instancing issues detected.';
+
+                    $('diagnostics').appendChild(message);
+                }
+
+                for (const warning of report.warnings) {
+                    const message = document.createElement('p');
+
+                    message.className = 'warning';
+                    message.textContent = warning;
+
+                    $('diagnostics').appendChild(message);
+                }
+
+                $('lightmaps').replaceChildren();
+                $('textures').replaceChildren();
+
+                for (const page of report.lightmaps) {
+                    const image = report.images[page.image];
+
+                    if (!image) continue;
+
+                    renderImage(
+                        $('lightmaps'),
+                        glb,
+                        image,
+                        `Lightmap ${page.page}`,
+                        [
+                            `Encoding: ${page.encoding}`,
+                            `Intensity range: ${page.intensity}`,
+                            `Assigned nodes: ${page.assignedNodes}`,
+                            `Mesh copies: ${page.assignedCopies}`
+                        ]
+                    );
+                }
+
+                for (const image of report.images) {
+                    if (image.lightmap) continue;
+
+                    renderImage(
+                        $('textures'),
+                        glb,
+                        image,
+                        image.name
+                    );
+                }
+
+                renderTable(
+                    'assignments-table',
+                    ['Node', 'Name', 'Mesh', 'Page', 'Copies', 'Instanced', 'UV1', 'UV transform', 'Valid page'],
+                    report.assignments.map((entry) => [
+                        entry.node,
+                        entry.name,
+                        entry.mesh,
+                        entry.page,
+                        entry.count,
+                        entry.instanced,
+                        entry.hasUV1,
+                        entry.hasTransform,
+                        entry.validPage
+                    ])
+                );
+
+                renderTable(
+                    'meshes-table',
+                    ['Mesh', 'Name', 'Primitives', 'Vertices', 'Triangles', 'Nodes', 'Copies', 'GPU instances', 'Geometry payload', 'Materials'],
+                    report.meshes.map((entry) => [
+                        entry.index,
+                        entry.name,
+                        entry.primitives,
+                        entry.vertices,
+                        entry.triangles,
+                        entry.nodes,
+                        entry.copies,
+                        entry.gpuInstances,
+                        formatBytes(entry.geometryBytes),
+                        entry.materials
+                    ])
+                );
+
+                renderTable(
+                    'instances-table',
+                    ['Node', 'Name', 'Mesh', 'Instances', 'Lightmap', 'UV scale', 'UV offset'],
+                    report.instances.map((entry) => [
+                        entry.node,
+                        entry.name,
+                        entry.mesh,
+                        entry.count,
+                        entry.page,
+                        entry.hasScale,
+                        entry.hasOffset
+                    ])
+                );
+
+                renderTable(
+                    'duplicate-meshes-table',
+                    ['Mesh IDs', 'Names', 'Same accessor references'],
+                    report.duplicateMeshes.map((entry) => [
+                        entry.meshes,
+                        entry.names,
+                        entry.sharedAccessorReferences
+                    ])
+                );
+
+                renderTable(
+                    'duplicate-accessors-table',
+                    ['Accessors', 'Definitions', 'Storage locations', 'Bytes per copy', 'Potential redundant payload'],
+                    report.duplicateAccessors.map((entry) => [
+                        entry.accessors,
+                        entry.definitions,
+                        entry.distinctStorageLocations,
+                        formatBytes(entry.bytesPerCopy),
+                        formatBytes(entry.redundantPayloadBytes)
+                    ])
+                );
+
+                renderTable(
+                    'materials-table',
+                    ['Index', 'Name', 'Primitive references', 'Base texture', 'Normal texture', 'Emissive texture', 'Alpha mode'],
+                    report.materials.map((entry) => [
+                        entry.index,
+                        entry.name,
+                        entry.references,
+                        entry.baseColorTexture,
+                        entry.normalTexture,
+                        entry.emissiveTexture,
+                        entry.alphaMode
+                    ])
+                );
+
+                renderTable(
+                    'duplicate-images-table',
+                    ['Images', 'Definitions', 'Storage locations', 'Bytes per copy', 'Redundant payload'],
+                    report.duplicateImages.map((entry) => [
+                        entry.images,
+                        entry.copies,
+                        entry.distinctStorageLocations,
+                        formatBytes(entry.bytesPerCopy),
+                        formatBytes(entry.redundantPayloadBytes)
+                    ])
+                );
+
+                currentReport = JSON.stringify(
+                    report,
+                    null,
+                    2
+                );
+
+                $('report').textContent = currentReport;
+                $('copy').disabled = false;
+                $('content').hidden = false;
+
+                console.log('[Museum Inspector]', report);
+            }
+
+            async function analyze(source, name) {
+                const id = ++requestId;
+
+                $('status').textContent = `Analyzing ${name}...`;
+                $('content').hidden = true;
+                $('copy').disabled = true;
+
+                currentReport = null;
+
+                try {
+                    const buffer = await source();
+
+                    if (id !== requestId) return;
+
+                    $('preview').close();
+                    $('preview-image').removeAttribute('src');
+
+                    for (const url of objectURLs) {
+                        URL.revokeObjectURL(url);
+                    }
+
+                    objectURLs = [];
+
+                    const glb = parseGLB(buffer);
+                    const report = inspect(glb);
+
+                    renderReport(glb, report);
+
+                    $('status').textContent =
+                        `${name} — ${formatBytes(glb.totalBytes)}`;
+                } catch (error) {
+                    if (id !== requestId) return;
+
+                    $('status').textContent =
+                        `Error: ${error.message}`;
+
+                    console.error(error);
+                }
+            }
+
+            function loadMuseum() {
+                analyze(async () => {
+                    const response = await fetch('./museum.glb', {
+                        cache: 'no-store'
+                    });
+
+                    if (!response.ok) {
+                        throw new Error(
+                            `HTTP ${response.status}`
+                        );
+                    }
+
+                    return response.arrayBuffer();
+                }, 'museum.glb');
+            }
+
+            $('reload').addEventListener('click', loadMuseum);
+
+            $('file').addEventListener('change', (event) => {
+                const file = event.target.files[0];
+
+                if (!file) return;
+
+                analyze(
+                    () => file.arrayBuffer(),
+                    file.name
+                );
+            });
+
+            $('copy').addEventListener('click', async () => {
+                if (!currentReport) return;
+
+                try {
+                    await navigator.clipboard.writeText(currentReport);
+
+                    $('copy').textContent = 'Report copied';
+                } catch {
+                    const selection = window.getSelection();
+                    const range = document.createRange();
+
+                    range.selectNodeContents($('report'));
+
+                    selection.removeAllRanges();
+                    selection.addRange(range);
+
+                    $('copy').textContent = 'Press Ctrl+C to copy';
+                }
+
+                setTimeout(() => {
+                    $('copy').textContent = 'Copy JSON report';
+                }, 2000);
+            });
+
+            $('close-preview').addEventListener('click', () => {
+                $('preview').close();
+            });
+
+            loadMuseum();
+        </script>
+    </body>
+
+</html>

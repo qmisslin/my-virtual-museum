@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+import { MuseumLightmaps } from './lightmap.js';
+import { MuseumVisibility } from './visibility.js';
 
 export class MuseumLoader {
     static MAX_PIXEL_RATIO = 2;
@@ -9,8 +11,8 @@ export class MuseumLoader {
     // Glass material
     static GLASS_COLOR = 0xffffff;
     static GLASS_OPACITY = 0.20;
-    static GLASS_METALNESS = 0.8;
-    static GLASS_ROUGHNESS = 0.2;
+    static GLASS_METALNESS = 1.0;
+    static GLASS_ROUGHNESS = 0.15;
     static GLASS_ENVIRONMENT_INTENSITY = 1.5;
 
     // Glass border material
@@ -106,6 +108,11 @@ export class MuseumLoader {
             this.configureMaterial(material);
         }
 
+        await MuseumLightmaps.apply(
+            gltf,
+            this.renderer
+        );
+
         console.table(glassMaterials.map((material) => ({
             name: material.name,
             type: material.type,
@@ -169,6 +176,7 @@ export class MuseumLoader {
         material.metalnessMap = null;
         material.roughnessMap = null;
         material.alphaMap = null;
+        material.forceSinglePass = true;
 
         if (material.isMeshPhysicalMaterial) {
             material.transmission = 0;
@@ -203,6 +211,59 @@ export class MuseumLoader {
         material.needsUpdate = true;
     }
 
+    static LIGHTMAP_ENABLED = true;
+    static LIGHTMAP_INTENSITY = 1.0;
+    static LIGHTMAP_EMISSIVE_INTENSITY = 1.0;
+
+    configureLightmappedMaterial(material) {
+        const intensity = material.lightMapIntensity;
+
+        material.lightMapIntensity =
+            intensity * MuseumLoader.LIGHTMAP_INTENSITY;
+
+        material.emissiveIntensity *=
+            MuseumLoader.LIGHTMAP_EMISSIVE_INTENSITY;
+
+        material.envMap = null;
+        material.toneMapped = true;
+
+        if (material.isMeshPhysicalMaterial) {
+            material.transmission = 0;
+            material.transmissionMap = null;
+        }
+
+        const enabled = MuseumLoader.LIGHTMAP_ENABLED;
+
+        material.customProgramCacheKey = () =>
+            `museum-lightmap-v2-${enabled}`;
+
+        material.onBeforeCompile = (shader) => {
+            const lighting = enabled
+                ? `
+                texture2D(
+                    lightMap,
+                    vLightMapUv
+                ).rgb * lightMapIntensity
+            `
+                : 'vec3(1.0)';
+
+            shader.fragmentShader = shader.fragmentShader.replace(
+                '#include <opaque_fragment>',
+                `
+                vec3 museumLighting = ${lighting};
+
+                outgoingLight =
+                    diffuseColor.rgb * museumLighting +
+                    totalEmissiveRadiance;
+
+                #include <opaque_fragment>
+            `
+            );
+        };
+
+        material.needsUpdate = true;
+    }
+
     configureMaterial(material) {
         const glassType = this.getGlassType(material);
 
@@ -215,7 +276,23 @@ export class MuseumLoader {
                 return;
             }
 
-            this.configureGlassMaterial(material, glassType);
+            this.configureGlassMaterial(
+                material,
+                glassType
+            );
+
+            material.toneMapped = false;
+            material.needsUpdate = true;
+
+            return;
+        }
+
+        if (
+            material.isMeshStandardMaterial &&
+            material.userData.museumLightmapped &&
+            material.lightMap
+        ) {
+            this.configureLightmappedMaterial(material);
 
             return;
         }
@@ -243,18 +320,90 @@ export class MuseumLoader {
         this.camera = camera;
         this.previousTime = null;
 
+        this.renderer.setPixelRatio(
+            Math.min(
+                window.devicePixelRatio || 1,
+                MuseumVisibility.MAX_PIXEL_RATIO
+            )
+        );
+
         this.resize();
+
+        let trackedModel = null;
+        let visibility = null;
+
+        let frameCount = 0;
+        let lastReportTime = null;
 
         this.renderer.setAnimationLoop((time) => {
             const delta = this.previousTime === null
                 ? 0
-                : Math.min((time - this.previousTime) / 1000, 0.05);
+                : Math.min(
+                    (time - this.previousTime) / 1000,
+                    0.05
+                );
 
             this.previousTime = time;
 
             update?.(delta);
 
-            this.renderer.render(this.scene, this.camera);
+            if (trackedModel !== this.model) {
+                trackedModel = this.model;
+
+                visibility = trackedModel
+                    ? new MuseumVisibility(trackedModel)
+                    : null;
+            }
+
+            visibility?.update(
+                this.camera,
+                this.renderer
+            );
+
+            this.renderer.render(
+                this.scene,
+                this.camera
+            );
+
+            if (MuseumVisibility.DEBUG) {
+                lastReportTime ??= time;
+
+                frameCount++;
+
+                const elapsed = time - lastReportTime;
+
+                if (elapsed >= 1000) {
+                    const info = this.renderer.info;
+
+                    console.info('[Museum] Performance', {
+                        fps: Math.round(
+                            frameCount * 1000 / elapsed
+                        ),
+
+                        frameTimeMS: Number(
+                            (elapsed / frameCount).toFixed(2)
+                        ),
+
+                        drawCalls: info.render.calls,
+                        triangles: info.render.triangles,
+
+                        geometries: info.memory.geometries,
+                        textures: info.memory.textures,
+
+                        shaderPrograms: info.programs?.length ?? 0,
+
+                        pixelRatio: this.renderer.getPixelRatio(),
+
+                        resolution:
+                            `${this.canvas.width}x${this.canvas.height}`,
+
+                        ...visibility?.getStats()
+                    });
+
+                    frameCount = 0;
+                    lastReportTime = time;
+                }
+            }
         });
     }
 
@@ -601,62 +750,18 @@ export class MuseumLoader {
 
         model.updateMatrixWorld(true);
 
-        const group = new THREE.Group();
-
-        group.name = 'MuseumLightGlows';
-        group.userData.isMuseumGlowGroup = true;
-
-        const rootScale = model.getWorldScale(
-            new THREE.Vector3()
-        );
-
-        let texture = null;
-        let count = 0;
-
-        const glowMaterials = new Map();
-
-        const getGlowMaterial = (source) => {
-            if (glowMaterials.has(source.uuid)) {
-                return glowMaterials.get(source.uuid);
-            }
-
-            if (!texture) {
-                texture = this.createGlowTexture();
-            }
-
-            const material = new THREE.SpriteMaterial({
-                name: `${source.name}-glow`,
-                map: texture,
-                color: this.getGlowColor(source),
-                opacity: MuseumLoader.GLOW_OPACITY,
-
-                transparent: true,
-                blending: THREE.AdditiveBlending,
-
-                depthTest: true,
-                depthWrite: false,
-
-                toneMapped: false,
-                fog: false,
-                sizeAttenuation: true
-            });
-
-            glowMaterials.set(source.uuid, material);
-
-            return material;
-        };
+        const glows = [];
+        const size = new THREE.Vector3();
 
         model.traverseVisible((node) => {
-            if (!node.isMesh) return;
+            if (!node.isMesh || node.isInstancedMesh) return;
 
             const materials = Array.isArray(node.material)
                 ? node.material
                 : [node.material];
 
             materials.forEach((material, materialIndex) => {
-                if (!this.isGlowMaterial(material)) {
-                    return;
-                }
+                if (!this.isGlowMaterial(material)) return;
 
                 const surfaces = this.getGlowSurfaces(
                     node,
@@ -665,33 +770,20 @@ export class MuseumLoader {
 
                 if (!surfaces.length) return;
 
-                const glowMaterial = getGlowMaterial(
-                    material
-                );
+                const color = this.getGlowColor(material);
 
-                surfaces.forEach((surface, surfaceIndex) => {
+                for (const surface of surfaces) {
                     if (material.side === THREE.BackSide) {
                         surface.normal.negate();
                     }
 
-                    const size = surface.bounds.getSize(
-                        new THREE.Vector3()
-                    );
+                    surface.bounds.getSize(size);
 
                     const diameter = THREE.MathUtils.clamp(
                         size.length() * MuseumLoader.GLOW_SCALE,
                         MuseumLoader.GLOW_MIN_SIZE,
                         MuseumLoader.GLOW_MAX_SIZE
                     );
-
-                    const sprite = new THREE.Sprite(
-                        glowMaterial
-                    );
-
-                    sprite.name =
-                        `${node.name}-glow-${materialIndex}-${surfaceIndex}`;
-
-                    sprite.userData.isMuseumGlow = true;
 
                     const center = surface.center
                         .clone()
@@ -700,40 +792,133 @@ export class MuseumLoader {
                             MuseumLoader.GLOW_OFFSET
                         );
 
-                    model.worldToLocal(center);
-
-                    sprite.position.copy(center);
-
-                    sprite.scale.set(
-                        diameter / Math.max(
-                            Math.abs(rootScale.x),
-                            0.0001
-                        ),
-                        diameter / Math.max(
-                            Math.abs(rootScale.y),
-                            0.0001
-                        ),
-                        1
-                    );
-
-                    group.add(sprite);
-
-                    count++;
-                });
-
-                console.info(
-                    `[Museum] ${node.name}: ${surfaces.length} emissive surfaces detected`
-                );
+                    glows.push({
+                        center,
+                        diameter,
+                        color
+                    });
+                }
             });
         });
 
-        if (count > 0) {
-            model.add(group);
+        if (!glows.length) return;
 
-            console.info(
-                `[Museum] ${count} emissive glow sprites generated`
+        const geometry = new THREE.PlaneGeometry(1, 1);
+
+        // Conservative bounds for camera-facing billboards.
+        const radius = Math.SQRT1_2;
+
+        geometry.boundingBox = new THREE.Box3(
+            new THREE.Vector3(-radius, -radius, -radius),
+            new THREE.Vector3(radius, radius, radius)
+        );
+
+        geometry.boundingSphere = new THREE.Sphere(
+            new THREE.Vector3(),
+            radius
+        );
+
+        const material = new THREE.MeshBasicMaterial({
+            name: 'MuseumInstancedGlowMaterial',
+
+            color: 0xffffff,
+            map: this.createGlowTexture(),
+            opacity: MuseumLoader.GLOW_OPACITY,
+
+            transparent: true,
+            blending: THREE.AdditiveBlending,
+
+            side: THREE.FrontSide,
+            forceSinglePass: true,
+
+            depthTest: true,
+            depthWrite: false,
+
+            toneMapped: false,
+            fog: false
+        });
+
+        material.customProgramCacheKey = () =>
+            'museum-instanced-glow-v1';
+
+        material.onBeforeCompile = (shader) => {
+            shader.vertexShader = shader.vertexShader.replace(
+                '#include <project_vertex>',
+                `
+                mat4 museumWorldMatrix =
+                    modelMatrix * instanceMatrix;
+
+                vec4 mvPosition =
+                    modelViewMatrix *
+                    instanceMatrix *
+                    vec4(0.0, 0.0, 0.0, 1.0);
+
+                vec2 museumSize = vec2(
+                    length(museumWorldMatrix[0].xyz),
+                    length(museumWorldMatrix[1].xyz)
+                );
+
+                mvPosition.xy +=
+                    transformed.xy * museumSize;
+
+                gl_Position =
+                    projectionMatrix * mvPosition;
+            `
             );
+        };
+
+        const mesh = new THREE.InstancedMesh(
+            geometry,
+            material,
+            glows.length
+        );
+
+        mesh.name = 'MuseumLightGlows';
+
+        mesh.userData.isMuseumGlowBatch = true;
+
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+
+        mesh.renderOrder = 1;
+
+        // Instance transformations are stored in world space.
+        mesh.matrixAutoUpdate = false;
+        mesh.matrix.copy(model.matrixWorld).invert();
+
+        const matrix = new THREE.Matrix4();
+        const rotation = new THREE.Quaternion();
+        const scale = new THREE.Vector3();
+
+        for (let i = 0; i < glows.length; i++) {
+            const glow = glows[i];
+
+            scale.setScalar(glow.diameter);
+
+            matrix.compose(
+                glow.center,
+                rotation,
+                scale
+            );
+
+            mesh.setMatrixAt(i, matrix);
+            mesh.setColorAt(i, glow.color);
         }
+
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.instanceColor.needsUpdate = true;
+
+        mesh.computeBoundingBox();
+        mesh.computeBoundingSphere();
+
+        model.add(mesh);
+        mesh.updateWorldMatrix(true, false);
+
+        console.info('[Museum] Instanced glows generated', {
+            glows: glows.length,
+            previousDrawCalls: glows.length,
+            drawCalls: 1
+        });
     }
 
     disposeModel() {
@@ -745,6 +930,10 @@ export class MuseumLoader {
 
         this.model.traverse((node) => {
             if (!node.isMesh && !node.isSprite) return;
+
+            if (node.isInstancedMesh) {
+                node.dispose();
+            }
 
             if (node.isMesh && node.geometry) {
                 geometries.add(node.geometry);

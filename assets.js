@@ -90,6 +90,7 @@ export class Assets {
             const materials = originals.map((material) => {
                 if (!material) return material;
                 const copy = material.clone();
+                copy.userData.museumSourceMaterialId = material.uuid;
 
                 if (
                     /^light(?:\.|$)/i.test(copy.name.trim()) &&

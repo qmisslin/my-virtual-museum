@@ -51,6 +51,8 @@ jobs:
           cp player/environment.hdr dist/player/
           cp player/museum.glb dist/player/
           cp -r player/js dist/player/
+          mkdir -p dist/player/assets
+          cp -R player/assets/. dist/player/assets/
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5

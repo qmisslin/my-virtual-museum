@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { MuseumLightmaps } from './lightmap.js';
+import { MuseumContent } from './content.js';
+import { MuseumInfo } from './info.js';
 
 export class MuseumLoader {
     static ENVIRONMENT_URL = new URL('../environment.hdr', import.meta.url).href;
@@ -34,7 +36,12 @@ export class MuseumLoader {
 
         this.renderSettings = null;
 
+
         this.loader = new GLTFLoader();
+
+        this.content = new MuseumContent(this, options);
+        this.info = new MuseumInfo(this);
+        this.artworks = [];
     }
 
     async loadEnvironment() {
@@ -63,6 +70,19 @@ export class MuseumLoader {
             }
         });
 
+
+        const content = this.content.collect(gltf.scene);
+
+        const assetsBase = this.content.getAssetsBase(url);
+
+        // Configure the SVG texture before replacing the
+        // original materials with lightmapped materials.
+        await this.content.applyTemplates(
+            gltf.scene,
+            content,
+            assetsBase
+        );
+
         const materials = new Set();
 
         gltf.scene.traverse((node) => {
@@ -86,7 +106,13 @@ export class MuseumLoader {
             (material) => this.getGlassType(material)
         );
 
-        if (glassMaterials.some((material) => material.isMeshStandardMaterial)) {
+
+        if (
+            content.artworks.length ||
+            glassMaterials.some(
+                material => material.isMeshStandardMaterial
+            )
+        ) {
             await this.loadEnvironment();
         }
 
@@ -134,7 +160,19 @@ export class MuseumLoader {
         this.scene.add(this.model);
         this.model.updateMatrixWorld(true);
 
+
         this.addLightGlows(this.model);
+
+        // External artworks are loaded after the museum-specific
+        // material and glow configuration.
+        this.artworks = await this.content.loadArtworks(
+            this.model,
+            content.artworks,
+            assetsBase,
+            this.environment
+        );
+
+        this.model.updateMatrixWorld(true);
 
         return this.model;
     }
@@ -816,21 +854,38 @@ export class MuseumLoader {
         });
     }
 
+
     disposeModel() {
+        this.info.close();
+        this.artworks = [];
+
         if (!this.model) return;
+
 
         const geometries = new Set();
         const materials = new Set();
         const textures = new Set();
+        const skeletons = new Set();
 
-        this.model.traverse((node) => {
-            if (!node.isMesh && !node.isSprite) return;
+        this.model.traverse(node => {
+            if (
+                !node.isMesh &&
+                !node.isSprite &&
+                !node.isLine &&
+                !node.isPoints
+            ) {
+                return;
+            }
 
             if (node.isInstancedMesh) {
                 node.dispose();
             }
 
-            if (node.isMesh && node.geometry) {
+            if (node.isSkinnedMesh && node.skeleton) {
+                skeletons.add(node.skeleton);
+            }
+
+            if (!node.isSprite && node.geometry) {
                 geometries.add(node.geometry);
             }
 
@@ -855,6 +910,10 @@ export class MuseumLoader {
         });
 
         this.model.removeFromParent();
+
+        for (const skeleton of skeletons) {
+            skeleton.dispose();
+        }
 
         for (const geometry of geometries) {
             geometry.dispose();

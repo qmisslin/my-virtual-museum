@@ -411,3 +411,40 @@ button.danger {
     box-shadow: none;
     text-shadow: none;
 }
+
+
+#marker-layer .marker-label,
+#selection-panel button,
+#category-filters button {
+    background: #fff;
+    color: #000;
+    box-shadow: none;
+    text-shadow: none;
+}
+
+#marker-layer .marker-label {
+    padding: 3px 6px;
+    border-radius: 4px;
+}
+
+#marker-layer .marker-label:hover,
+#marker-layer .marker-label:active,
+#selection-panel button:hover,
+#category-filters button:hover {
+    background: #394e63;
+    color: #fff;
+    border-color: #394e63;
+}
+
+#selection-panel button.active,
+#category-filters button[aria-pressed="true"] {
+    border-color: #394e63;
+}
+
+#category-filters button[aria-pressed="false"] {
+    opacity: 0.45;
+}
+
+#category-filters button[aria-pressed="false"]:hover {
+    opacity: 1;
+}

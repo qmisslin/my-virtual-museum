@@ -28,6 +28,8 @@ export class MuseumPlayer {
         this.overlay = document.getElementById('overlay');
         this.startButton = document.getElementById('start');
         this.status = document.getElementById('status');
+        this.reticle = document.getElementById('reticle');
+        this.lookTravel = 0;
 
         this.isMobile = this.detectMobile();
 
@@ -72,7 +74,9 @@ export class MuseumPlayer {
             this.renderer,
             this.scene,
             {
-                environmentUrl: './environment.hdr'
+                environmentUrl: './environment.hdr',
+                assetsUrl: './assets/',
+                templateResolution: 4096
             }
         );
 
@@ -278,6 +282,7 @@ export class MuseumPlayer {
 
         this.active = true;
         this.overlay.hidden = true;
+        this.reticle.hidden = false;
 
         if (this.mobileControls) {
             this.mobileControls.hidden = false;
@@ -285,7 +290,11 @@ export class MuseumPlayer {
     }
 
     pause() {
+
         this.active = false;
+
+        this.reticle.hidden = true;
+        this.loader.info.close();
 
         this.resetInputs();
 
@@ -572,6 +581,7 @@ export class MuseumPlayer {
             event.preventDefault();
 
             this.lookPointerId = event.pointerId;
+            this.lookTravel = 0;
 
             this.lookX = event.clientX;
             this.lookY = event.clientY;
@@ -587,7 +597,13 @@ export class MuseumPlayer {
             event.preventDefault();
 
             const deltaX = event.clientX - this.lookX;
+
             const deltaY = event.clientY - this.lookY;
+
+            this.lookTravel += Math.hypot(
+                deltaX,
+                deltaY
+            );
 
             this.lookX = event.clientX;
             this.lookY = event.clientY;
@@ -595,9 +611,27 @@ export class MuseumPlayer {
             this.updateTouchLook(deltaX, deltaY);
         });
 
-        const releaseLook = (event) => {
-            if (event.pointerId === this.lookPointerId) {
-                this.lookPointerId = null;
+
+        const releaseLook = event => {
+            if (event.pointerId !== this.lookPointerId) {
+                return;
+            }
+
+            const distance = Math.hypot(
+                event.clientX - this.lookX,
+                event.clientY - this.lookY
+            );
+
+            const tap =
+                event.type === 'pointerup' &&
+                this.active &&
+                this.lookTravel + distance <= 8;
+
+            this.lookPointerId = null;
+            this.lookTravel = 0;
+
+            if (tap) {
+                this.interact();
             }
         };
 
@@ -714,7 +748,27 @@ export class MuseumPlayer {
         this.camera.updateMatrixWorld(true);
     }
 
+
+    interact() {
+        if (!this.loaded || !this.active) return;
+
+        this.loader.info.interact(this.camera);
+    }
+
     attachEvents() {
+        this.canvas.addEventListener('click', event => {
+            if (
+                this.isMobile ||
+                !this.active ||
+                !this.controls.isLocked ||
+                event.button !== 0
+            ) {
+                return;
+            }
+
+            this.interact();
+        });
+
         this.startButton.addEventListener('click', () => {
             if (!this.loaded) return;
 

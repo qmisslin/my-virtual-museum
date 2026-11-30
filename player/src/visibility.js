@@ -28,7 +28,10 @@ export class MuseumVisibility {
     prepare() {
         this.model.updateMatrixWorld(true);
 
+
         this.model.traverseVisible((node) => {
+            if (this.isExternalArtwork(node)) return;
+
             if (node.isInstancedMesh) {
                 this.prepareBatch(node);
             }
@@ -43,6 +46,21 @@ export class MuseumVisibility {
             instances: this.totalInstances,
             glows: this.glows.length
         });
+    }
+
+
+    isExternalArtwork(node) {
+        let parent = node;
+
+        while (parent) {
+            if (parent.userData.isMuseumArtworkGroup) {
+                return true;
+            }
+
+            parent = parent.parent;
+        }
+
+        return false;
     }
 
     isolateInstanceAttributes(mesh) {

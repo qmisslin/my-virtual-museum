@@ -74,6 +74,30 @@
             opacity: 0.4;
             cursor: wait;
         }
+
+
+        #reticle {
+            position: fixed;
+            left: 50%;
+            top: 50%;
+            z-index: 10;
+
+            width: 6px;
+            height: 6px;
+
+            transform: translate(-50%, -50%);
+
+            background: #fff;
+            border: 1px solid #000;
+            border-radius: 50%;
+
+            pointer-events: none;
+            user-select: none;
+        }
+
+        #reticle[hidden] {
+            display: none;
+        }
     </style>
 
     <link rel="icon" href="data:,">
@@ -90,6 +114,7 @@
 
 <body>
     <canvas id="scene"></canvas>
+    <div id="reticle" aria-hidden="true" hidden></div>
 
     <div id="overlay">
         <h1>My Virtual Museum</h1>

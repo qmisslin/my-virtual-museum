@@ -3,7 +3,7 @@ import * as THREE from 'three';
 export class MuseumInfo {
     static FADE_DURATION = 0.25;
     static SCREEN_FRACTION = 0.7;
-    static RENDER_ORDER = 10000;
+    static RENDER_ORDER = Number.MAX_SAFE_INTEGER;
 
     constructor(loader) {
         this.loader = loader;
@@ -13,7 +13,7 @@ export class MuseumInfo {
 
         this.cameraPosition = new THREE.Vector3();
 
-        this.sprite = null;
+        this.panel = null;
         this.currentMarker = null;
 
         this.opacity = 0;
@@ -124,14 +124,14 @@ export class MuseumInfo {
             return hit.marker;
         }
 
-        const sprite = this.show(
+        const panel = this.show(
             hit.marker,
             hit.point,
             camera,
             id
         );
 
-        return sprite ? hit.marker : null;
+        return panel ? hit.marker : null;
     }
 
     validateRegion(region) {
@@ -188,7 +188,7 @@ export class MuseumInfo {
         texture.channel = 0;
         texture.flipY = false;
 
-        // Sprite UV coordinates start at the bottom-left.
+        // Panel UV coordinates start at the bottom-left.
         // The SVG atlas coordinates start at the top-left.
 
         texture.offset.set(
@@ -262,7 +262,7 @@ export class MuseumInfo {
 
         this.close(true);
 
-        const material = new THREE.SpriteMaterial({
+        const material = new THREE.MeshBasicMaterial({
             map: texture,
 
             color: 0xffffff,
@@ -275,17 +275,21 @@ export class MuseumInfo {
             depthWrite: false,
 
             toneMapped: false,
-            fog: false
+            fog: false,
+            side: THREE.FrontSide
         });
 
-        const sprite = new THREE.Sprite(material);
+        const panel = new THREE.Mesh(
+            new THREE.PlaneGeometry(1, 1),
+            material
+        );
 
-        sprite.name =
+        panel.name =
             'MuseumInfoPopup-' + marker.name;
 
-        sprite.userData.isMuseumInfoPopup = true;
+        panel.userData.isMuseumInfoPopup = true;
 
-        sprite.renderOrder = MuseumInfo.RENDER_ORDER;
+        panel.renderOrder = MuseumInfo.RENDER_ORDER;
 
         const region = marker.atlas;
         const image = texture.image;
@@ -300,7 +304,7 @@ export class MuseumInfo {
             aspect
         );
 
-        sprite.scale.set(
+        panel.scale.set(
             size.width,
             size.height,
             1
@@ -308,23 +312,39 @@ export class MuseumInfo {
 
         this.loader.scene.updateWorldMatrix(true, false);
 
-        sprite.position.copy(
+        panel.position.copy(
             this.loader.scene.worldToLocal(point.clone())
         );
 
-        this.loader.scene.add(sprite);
+        const cameraQuaternion = camera.getWorldQuaternion(
+            new THREE.Quaternion()
+        );
 
-        this.sprite = sprite;
+        const sceneQuaternion = this.loader.scene.getWorldQuaternion(
+            new THREE.Quaternion()
+        );
+
+        panel.quaternion.copy(
+            sceneQuaternion.invert().multiply(cameraQuaternion)
+        );
+
+        this.loader.scene.add(panel);
+
+        panel.updateMatrix();
+        panel.matrixAutoUpdate = false;
+        panel.updateMatrixWorld(true);
+
+        this.panel = panel;
         this.currentMarker = id;
 
         this.opacity = 0;
         this.targetOpacity = 1;
 
-        return sprite;
+        return panel;
     }
 
     update(delta) {
-        if (!this.sprite) return;
+        if (!this.panel) return;
 
         if (this.opacity === this.targetOpacity) {
             return;
@@ -351,35 +371,36 @@ export class MuseumInfo {
             );
         }
 
-        this.sprite.material.opacity = this.opacity;
+        this.panel.material.opacity = this.opacity;
 
         if (
             this.opacity === 0 &&
             this.targetOpacity === 0
         ) {
-            this.destroySprite();
+            this.destroyPanel();
         }
     }
 
     close(immediate = false) {
         this.targetOpacity = 0;
 
-        if (immediate) {
-            this.destroySprite();
+        if (immediate || this.opacity === 0) {
+            this.destroyPanel();
         }
     }
 
-    destroySprite() {
-        if (this.sprite) {
-            this.sprite.removeFromParent();
+    destroyPanel() {
+        if (this.panel) {
+            this.panel.removeFromParent();
 
             // Dispose the region texture, not the shared atlas.
 
-            this.sprite.material.map?.dispose();
-            this.sprite.material.dispose();
+            this.panel.material.map?.dispose();
+            this.panel.material.dispose();
+            this.panel.geometry.dispose();
         }
 
-        this.sprite = null;
+        this.panel = null;
         this.currentMarker = null;
 
         this.opacity = 0;

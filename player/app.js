@@ -5,6 +5,7 @@ import { MuseumVisibility } from './js/visibility.min.js';
 
 export class MuseumPlayer {
     static HEIGHT = 1.65;
+    static RETICLE_UPDATE_INTERVAL = 1000 / 15;
     static SPEED = 3;
     static SPRINT_MULTIPLIER = 1.75;
     static GROUND_LEVEL = 0;
@@ -29,6 +30,10 @@ export class MuseumPlayer {
         this.startButton = document.getElementById('start');
         this.status = document.getElementById('status');
         this.reticle = document.getElementById('reticle');
+
+        this.reticleLastUpdate = -Infinity;
+        this.reticleMatrix = new THREE.Matrix4();
+        this.reticleModel = null;
         this.lookTravel = 0;
 
         this.isMobile = this.detectMobile();
@@ -207,6 +212,8 @@ export class MuseumPlayer {
                 this.renderer
             );
 
+            this.updateReticle(time);
+
             this.renderer.render(
                 this.scene,
                 this.camera
@@ -284,6 +291,10 @@ export class MuseumPlayer {
 
         this.active = true;
         this.overlay.hidden = true;
+        this.reticleLastUpdate = -Infinity;
+        this.reticleModel = null;
+
+        this.reticle.classList.remove('is-info');
         this.reticle.hidden = false;
 
         if (this.mobileControls) {
@@ -296,6 +307,8 @@ export class MuseumPlayer {
         this.active = false;
 
         this.reticle.hidden = true;
+        this.reticle.classList.remove('is-info');
+        this.reticleModel = null;
         this.loader.info.close(true);
 
         this.resetInputs();
@@ -750,6 +763,51 @@ export class MuseumPlayer {
         this.camera.updateMatrixWorld(true);
     }
 
+
+    updateReticle(time) {
+        if (!this.active || !this.loader.model) {
+            return;
+        }
+
+        const interval =
+            MuseumPlayer.RETICLE_UPDATE_INTERVAL;
+
+        if (time - this.reticleLastUpdate < interval) {
+            return;
+        }
+
+        this.camera.updateWorldMatrix(true, false);
+
+        const model = this.loader.model;
+
+        const changed =
+            model !== this.reticleModel ||
+            !this.reticleMatrix.equals(
+                this.camera.matrixWorld
+            );
+
+        if (!changed) return;
+
+        this.reticleLastUpdate = time;
+        this.reticleModel = model;
+
+        this.reticleMatrix.copy(
+            this.camera.matrixWorld
+        );
+
+        const hit = this.loader.info.pick(this.camera);
+
+        const interactive = Boolean(
+            hit &&
+            this.loader.templateTexture &&
+            this.loader.info.validateRegion(hit.marker.atlas)
+        );
+
+        this.reticle.classList.toggle(
+            'is-info',
+            interactive
+        );
+    }
 
     interact() {
         if (!this.loaded || !this.active) return;

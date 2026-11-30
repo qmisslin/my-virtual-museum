@@ -2,7 +2,7 @@ import { MarkerGeometry } from './marker-geometry.js';
 
 export class TemplateAtlas {
     static SIZE = 4096;
-    static PADDING_RATIO = 0.015;
+    static PADDING_RATIO = 0.003;
     static NAMESPACE = 'http://www.w3.org/2000/svg';
 
     static pack(entries, size, padding) {
@@ -139,6 +139,43 @@ export class TemplateAtlas {
         return element;
     }
 
+
+    static getCommonFontSize(layout) {
+        if (!layout.size) return 0;
+
+        const canvas = document.createElement('canvas');
+        const context = canvas.getContext('2d');
+
+        const referenceSize = 100;
+
+        context.font = referenceSize + 'px sans-serif';
+
+        let fontSize = Infinity;
+
+        for (const rectangle of layout.values()) {
+            const width = rectangle.width * this.SIZE;
+            const height = rectangle.height * this.SIZE;
+
+            const textWidth = Math.max(
+                1,
+                context.measureText(rectangle.marker.name).width
+            );
+
+            const horizontalLimit =
+                width * 0.85 * referenceSize / textWidth;
+
+            const verticalLimit = height * 0.3;
+
+            fontSize = Math.min(
+                fontSize,
+                horizontalLimit,
+                verticalLimit
+            );
+        }
+
+        return fontSize;
+    }
+
     static svg(layout) {
         const size = this.SIZE;
 
@@ -149,6 +186,8 @@ export class TemplateAtlas {
         });
 
         svg.setAttribute('xmlns', this.NAMESPACE);
+
+        const fontSize = this.getCommonFontSize(layout);
 
         for (const rectangle of layout.values()) {
             const marker = rectangle.marker;
@@ -174,11 +213,6 @@ export class TemplateAtlas {
                 stroke: '#c76a20',
                 'stroke-width': stroke
             });
-
-            const fontSize = Math.min(
-                height * 0.3,
-                width * 0.8 / Math.max(1, marker.name.length * 0.65)
-            );
 
             const label = this.element('text', {
                 x: x + width / 2,

@@ -42,7 +42,7 @@ export class AmbientOcclusionBaker {
         for (const instance of editor.instances) {
             instance.updateWorldMatrix(true, true);
 
-            instance.traverseVisible((node) => {
+            editor.filters.traverseExport(instance, (node) => {
                 if (!node.isMesh || node.userData.isLightPath) return;
 
                 const geometry = node.geometry;

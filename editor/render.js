@@ -91,7 +91,7 @@ export class AtlasRenderer {
         };
 
         for (const instance of this.editor.instances) {
-            if (!instance.visible) continue;
+            if (!this.editor.filters.isExportVisible(instance)) continue;
 
             // Collect every museum light regardless of editor selection.
             instance.traverse((node) => {
@@ -106,7 +106,7 @@ export class AtlasRenderer {
             });
 
             // Collect original geometry for native shadow rendering.
-            instance.traverseVisible((node) => {
+            this.editor.filters.traverseExport(instance, (node) => {
                 if (
                     !node.isMesh ||
                     !this.editor.filters.getCastShadow(node) ||

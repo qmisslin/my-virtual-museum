@@ -320,19 +320,44 @@ export class MuseumScene {
         this.markers.reset();
     }
 
+
     onDragOver(event) {
-        const id = event.dataTransfer?.getData('application/x-museum-asset');
-        const types = Array.from(event.dataTransfer?.types || []);
-        if (!id && !types.includes('application/x-museum-asset')) return;
+        const transfer = event.dataTransfer;
+
+        if (!transfer) return;
+
+        const types = Array.from(transfer.types || []);
+
+        if (!types.includes('application/x-museum-asset')) {
+            return;
+        }
+
         event.preventDefault();
-        if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
-        if (id && (!this.placement || this.placement.id !== id)) this.startPlacement(id);
+
+        const id =
+            transfer.getData('application/x-museum-asset') ||
+            this.placement?.id;
+
+        if (!this.filters.canPlace(id)) {
+            transfer.dropEffect = 'none';
+
+            this.stopPlacement();
+
+            return;
+        }
+
+        transfer.dropEffect = 'copy';
+
+        if (!this.placement || this.placement.id !== id) {
+            this.startPlacement(id);
+        }
+
         this.movePlacement(event);
     }
 
     startPlacement(id) {
         this.stopPlacement();
-        if (!this.assets.templates.has(id)) return;
+        if (!this.filters.canPlace(id)) return;
         const ghost = this.assets.instantiate(id);
         ghost.rotation.y = this.placementRotation;
         ghost.traverse((node) => {
@@ -365,13 +390,43 @@ export class MuseumScene {
         }
     }
 
+
     onDrop(event) {
-        const id = event.dataTransfer?.getData('application/x-museum-asset') || this.placement?.id;
-        if (!id || !this.assets.templates.has(id)) return;
+        const transfer = event.dataTransfer;
+
+        const id =
+            transfer?.getData('application/x-museum-asset') ||
+            this.placement?.id;
+
+        const types = Array.from(transfer?.types || []);
+
+        if (!id && !types.includes('application/x-museum-asset')) {
+            return;
+        }
+
         event.preventDefault();
-        const point = this.snap(this.screenToGround(event.clientX, event.clientY));
+
+        if (!this.filters.canPlace(id)) {
+            this.stopPlacement();
+            return;
+        }
+
+        const point = this.snap(
+            this.screenToGround(
+                event.clientX,
+                event.clientY
+            )
+        );
+
         this.stopPlacement();
-        if (point) this.add(id, point, this.placementRotation);
+
+        if (point) {
+            this.add(
+                id,
+                point,
+                this.placementRotation
+            );
+        }
     }
 
     stopPlacement() {

@@ -183,7 +183,7 @@ export class MuseumIO {
             const byAsset = new Map();
 
             for (const instance of this.editor.instances) {
-                if (!instance.visible) continue;
+                if (!this.editor.filters.isExportVisible(instance)) continue;
 
                 const id = instance.userData.assetId;
 

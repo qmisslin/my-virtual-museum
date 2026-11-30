@@ -7,7 +7,24 @@ export class EditorLibrary {
         this.thumbnails = new Map();
         this.activeCategory = null;
         this.rotation = 0;
+
         this.previewRenderer = null;
+
+        this.dragImage = document.createElement('canvas');
+        this.dragImage.width = 1;
+        this.dragImage.height = 1;
+
+        this.dragImage.style.position = 'fixed';
+        this.dragImage.style.left = '0';
+        this.dragImage.style.top = '0';
+        this.dragImage.style.pointerEvents = 'none';
+        this.dragImage.setAttribute('aria-hidden', 'true');
+
+        document.body.append(this.dragImage);
+
+        this.editor.filters.onCategoryChange = () => {
+            this.updateAvailability();
+        };
         this.categories = document.getElementById('categories');
         this.variations = document.getElementById('variations');
         document.getElementById('library-left').addEventListener('click', () => this.rotate(false));
@@ -43,21 +60,66 @@ export class EditorLibrary {
         for (const id of this.assets.categories.get(category) || []) {
             const tile = document.createElement('div');
             tile.className = 'asset-tile';
-            tile.draggable = true;
+            tile.draggable = this.editor.filters.canPlace(id);
             tile.dataset.assetId = id;
             const image = document.createElement('img');
             image.alt = id;
+            image.draggable = false;
             image.src = this.thumbnail(id);
             const label = document.createElement('span');
             label.textContent = id;
             tile.append(image, label);
-            tile.addEventListener('dragstart', (event) => {
-                event.dataTransfer.setData('application/x-museum-asset', id);
+
+            tile.addEventListener('dragstart', event => {
+                if (!this.editor.filters.canPlace(id)) {
+                    event.preventDefault();
+                    return;
+                }
+
+                event.dataTransfer.setData(
+                    'application/x-museum-asset',
+                    id
+                );
+
                 event.dataTransfer.effectAllowed = 'copy';
+
+                event.dataTransfer.setDragImage(
+                    this.dragImage,
+                    0,
+                    0
+                );
+
                 this.editor.startPlacement(id);
             });
             tile.addEventListener('dragend', () => this.editor.stopPlacement());
             this.variations.append(tile);
+        }
+
+        this.updateAvailability();
+    }
+
+
+    updateAvailability() {
+        for (const tile of this.variations.children) {
+            const enabled = this.editor.filters.canPlace(
+                tile.dataset.assetId
+            );
+
+            tile.draggable = enabled;
+
+            tile.classList.toggle('disabled', !enabled);
+            tile.setAttribute('aria-disabled', String(!enabled));
+        }
+
+        for (const button of this.categories.children) {
+            const enabled = this.editor.filters.isCategoryEnabled(
+                button.textContent
+            );
+
+            button.classList.toggle(
+                'category-disabled',
+                !enabled
+            );
         }
     }
 

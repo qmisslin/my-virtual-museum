@@ -1,11 +1,8 @@
 export class EditorFilters {
-    static OPACITY = 0.05;
-
-
     constructor(editor) {
         this.editor = editor;
         this.disabled = new Set();
-        this.originals = new Map();
+        this.hidden = new Map();
 
         this.markerVisibility = {
             template: true,
@@ -13,6 +10,7 @@ export class EditorFilters {
         };
 
         this.artworksVisible = true;
+        this.onCategoryChange = null;
 
         this.container = document.getElementById('category-filters');
 
@@ -58,8 +56,24 @@ export class EditorFilters {
         this.container.append(button);
     }
 
+    getCategoryForId(id) {
+        return id?.replace(/\.\d+$/, '') ?? null;
+    }
+
     getCategory(root) {
-        return root.userData.assetId?.replace(/\.\d+$/, '') ?? null;
+        return this.getCategoryForId(root.userData.assetId);
+    }
+
+    isCategoryEnabled(category) {
+        return !this.disabled.has(category);
+    }
+
+    canPlace(id) {
+        return Boolean(
+            id &&
+            this.editor.assets.templates.has(id) &&
+            this.isCategoryEnabled(this.getCategoryForId(id))
+        );
     }
 
     isSelectable(root) {
@@ -67,67 +81,53 @@ export class EditorFilters {
             return root.visible && this.artworksVisible;
         }
 
-        return root.visible && !this.disabled.has(this.getCategory(root));
+        return root.visible &&
+            this.isCategoryEnabled(this.getCategory(root));
     }
 
     getMaterial(node) {
-        return this.originals.get(node)?.material ?? node.material;
+        return node.material;
     }
 
     getCastShadow(node) {
-        return this.originals.get(node)?.castShadow ?? node.castShadow;
+        return node.castShadow;
     }
 
-    fadeMaterial(source) {
-        const material = source.clone();
-
-        material.transparent = true;
-        material.opacity = Math.min(source.opacity, EditorFilters.OPACITY);
-        material.depthWrite = false;
-        material.needsUpdate = true;
-
-        return material;
+    isExportVisible(root) {
+        return this.hidden.get(root) ?? root.visible;
     }
 
-    fade(root) {
-        root.traverse(node => {
-            if (!node.isMesh || this.originals.has(node)) return;
+    traverseExport(root, callback) {
+        if (!this.isExportVisible(root)) return;
 
-            this.originals.set(node, {
-                material: node.material,
-                castShadow: node.castShadow
-            });
+        callback(root);
 
-            node.material = Array.isArray(node.material)
-                ? node.material.map(material => this.fadeMaterial(material))
-                : this.fadeMaterial(node.material);
+        for (const child of root.children) {
+            child.traverseVisible(callback);
+        }
+    }
 
-            node.castShadow = false;
-        });
+    hide(root) {
+        if (!this.hidden.has(root)) {
+            this.hidden.set(root, root.visible);
+        }
+
+        root.visible = false;
     }
 
     restore(root) {
-        root.traverse(node => {
-            const original = this.originals.get(node);
+        if (!this.hidden.has(root)) return;
 
-            if (!original) return;
+        root.visible = this.hidden.get(root);
 
-            for (const material of [].concat(node.material)) {
-                material.dispose();
-            }
-
-            node.material = original.material;
-            node.castShadow = original.castShadow;
-
-            this.originals.delete(node);
-        });
+        this.hidden.delete(root);
     }
 
     apply(root) {
-        if (this.isSelectable(root)) {
+        if (this.isCategoryEnabled(this.getCategory(root))) {
             this.restore(root);
         } else {
-            this.fade(root);
+            this.hide(root);
         }
     }
 
@@ -138,16 +138,31 @@ export class EditorFilters {
             this.disabled.add(category);
         }
 
+        const placement = this.editor.placement;
+
+        if (
+            !enabled &&
+            placement &&
+            this.getCategoryForId(placement.id) === category
+        ) {
+            this.editor.stopPlacement();
+        }
+
         for (const root of this.editor.instances) {
             if (this.getCategory(root) === category) {
                 this.apply(root);
             }
         }
 
-        if (this.editor.selected && !this.isSelectable(this.editor.selected)) {
+        if (
+            this.editor.selected &&
+            !this.isSelectable(this.editor.selected)
+        ) {
             this.editor.setSelection(null);
         }
 
         this.editor.selection.hover(null);
+
+        this.onCategoryChange?.(category, enabled);
     }
 }

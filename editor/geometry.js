@@ -120,7 +120,7 @@ export class MuseumGeometry {
 
         const parts = [];
 
-        instance.traverseVisible((node) => {
+        this.editor.filters.traverseExport(instance, (node) => {
             if (!node.isMesh || node.userData.isLightPath) {
                 return;
             }

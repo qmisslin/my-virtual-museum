@@ -285,19 +285,19 @@ button.danger {
     position: absolute;
     transform: translate(-50%, -50%);
     padding: 2px 4px;
-    color: #a64e0c;
+    color: #000;
     font-size: 13px;
     font-weight: 700;
     line-height: 1.2;
     border: 0;
     border-radius: 4px;
     background: transparent;
-    text-shadow: 0 1px 2px #fff;
+    text-shadow: none;
     pointer-events: auto;
 }
 
 .marker-label:hover {
-    background: rgb(255 255 255 / 90%);
+    background: transparent;
 }
 
 #marker-dialog {
@@ -370,4 +370,44 @@ button.danger {
 #editor.busy #selection-panel button,
 #editor.busy #category-filters button {
     pointer-events: none;
+}
+
+
+.asset-tile.disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+    border-color: #d6dce3;
+    background: #f6f8fa;
+}
+
+.asset-tile.disabled:hover,
+.asset-tile.disabled:active {
+    cursor: not-allowed;
+    border-color: #d6dce3;
+    background: #f6f8fa;
+}
+
+.asset-tile img {
+    -webkit-user-drag: none;
+    user-select: none;
+}
+
+#categories button.category-disabled {
+    opacity: 0.45;
+}
+
+.marker-label {
+    color: #000;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+    text-shadow: none;
+}
+
+.marker-label:hover,
+.marker-label:active {
+    color: #000;
+    background: transparent;
+    box-shadow: none;
+    text-shadow: none;
 }

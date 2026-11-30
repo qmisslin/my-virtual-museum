@@ -14,6 +14,7 @@ export class EditorSelection {
         this.editor = editor;
         this.object = null;
         this.dragging = false;
+        this.dragScale = null;
 
         this.toolbar = document.getElementById('selection-panel');
 
@@ -39,20 +40,38 @@ export class EditorSelection {
         this.gizmo.addEventListener('dragging-changed', event => {
             this.dragging = event.value;
 
+            this.dragScale = event.value && this.object
+                ? this.object.scale.clone()
+                : null;
+
             if (!event.value) {
                 editor.edgePointer = null;
             }
         });
 
+
         this.gizmo.addEventListener('objectChange', () => {
             if (!this.object) return;
 
-            this.object.position.x = Math.round(this.object.position.x);
-            this.object.position.y = 0;
-            this.object.position.z = Math.round(this.object.position.z);
+            if (this.object.userData.isMuseumArtwork) {
+                if (this.gizmo.mode === 'scale') {
+                    this.enforceUniformScale();
+                }
+            } else {
+                this.object.position.x = Math.round(this.object.position.x);
+                this.object.position.y = 0;
+                this.object.position.z = Math.round(this.object.position.z);
+            }
 
             editor.changed();
         });
+
+        for (const mode of ['translate', 'rotate', 'scale']) {
+            document.getElementById('gizmo-' + mode).addEventListener(
+                'click',
+                () => this.setMode(mode)
+            );
+        }
 
         document.getElementById('rotate-cw').addEventListener('click', () => this.rotate(true));
         document.getElementById('rotate-ccw').addEventListener('click', () => this.rotate(false));
@@ -92,16 +111,79 @@ export class EditorSelection {
 
         this.gizmo.detach();
 
+
+        const artwork = Boolean(this.object?.userData.isMuseumArtwork);
+
+        this.gizmo.setMode('translate');
+        this.gizmo.setSpace(artwork ? 'local' : 'world');
+        this.gizmo.showX = true;
+        this.gizmo.showY = artwork;
+        this.gizmo.showZ = true;
+
         if (this.object) {
             this.gizmo.attach(this.object);
         }
+
+        this.updateButtons();
+
 
         this.toolbar.hidden = !this.object;
 
         this.editor.onUpdate?.();
     }
 
+
+    setMode(mode) {
+        if (!this.object?.userData.isMuseumArtwork || this.dragging) return;
+
+        this.gizmo.setMode(mode);
+        this.gizmo.setSpace('local');
+
+        this.updateButtons();
+    }
+
+    enforceUniformScale() {
+        if (!this.object || !this.dragScale) return;
+
+        const scale = this.object.scale;
+        const original = this.dragScale;
+        const axis = this.gizmo.axis;
+
+        let component;
+
+        if (['X', 'Y', 'Z'].includes(axis)) {
+            component = axis.toLowerCase();
+        } else {
+            component = ['x', 'y', 'z'].reduce((a, b) => {
+                const deltaA = Math.abs(scale[a] / original[a] - 1);
+                const deltaB = Math.abs(scale[b] / original[b] - 1);
+
+                return deltaA >= deltaB ? a : b;
+            });
+        }
+
+        const factor = scale[component] / original[component];
+        const value = Math.max(0.001, original.x * factor);
+
+        scale.setScalar(value);
+    }
+
+    updateButtons() {
+        const artwork = Boolean(this.object?.userData.isMuseumArtwork);
+
+        document.getElementById('rotate-ccw').hidden = artwork;
+        document.getElementById('rotate-cw').hidden = artwork;
+
+        for (const mode of ['translate', 'rotate', 'scale']) {
+            const button = document.getElementById('gizmo-' + mode);
+
+            button.hidden = !artwork;
+            button.classList.toggle('active', this.gizmo.mode === mode);
+        }
+    }
+
     updateLights() {
+
         let count = 0;
 
         for (const instance of this.editor.instances) {
@@ -133,7 +215,7 @@ export class EditorSelection {
     }
 
     rotate(clockwise) {
-        if (!this.object || this.dragging) return;
+        if (!this.object || this.dragging || this.object.userData.isMuseumArtwork) return;
 
         this.object.rotation.y += clockwise
             ? -Math.PI / 2
@@ -148,30 +230,7 @@ export class EditorSelection {
             return;
         }
 
-        const bounds = new THREE.Box3();
-        const box = new THREE.Box3();
-
-        this.object.updateWorldMatrix(true, true);
-
-        this.object.traverseVisible(node => {
-            if (!node.isMesh || node.userData.isLightPath) return;
-
-            if (!node.geometry.boundingBox) {
-                node.geometry.computeBoundingBox();
-            }
-
-            box.copy(node.geometry.boundingBox);
-            box.applyMatrix4(node.matrixWorld);
-            bounds.union(box);
-        });
-
-        const point = bounds.isEmpty()
-            ? this.object.getWorldPosition(new THREE.Vector3())
-            : bounds.getCenter(new THREE.Vector3());
-
-        if (!bounds.isEmpty()) {
-            point.y = bounds.max.y;
-        }
+        const point = this.object.getWorldPosition(new THREE.Vector3());
 
         point.project(this.editor.camera);
 

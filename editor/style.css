@@ -249,3 +249,125 @@ button.danger {
         bottom: 212px;
     }
 }
+
+
+#selection-panel,
+#category-filters {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
+    pointer-events: none;
+}
+
+#selection-panel button,
+#category-filters button {
+    pointer-events: auto;
+}
+
+#selection-panel button[hidden],
+#marker-layer [hidden],
+#marker-dialog [hidden] {
+    display: none !important;
+}
+
+#marker-layer {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    overflow: hidden;
+}
+
+.marker-label {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    padding: 2px 4px;
+    color: #a64e0c;
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.2;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    text-shadow: 0 1px 2px #fff;
+    pointer-events: auto;
+}
+
+.marker-label:hover {
+    background: rgb(255 255 255 / 90%);
+}
+
+#marker-dialog {
+    width: min(420px, calc(100vw - 32px));
+    padding: 20px;
+    color: inherit;
+    border: 1px solid #d4dbe2;
+    border-radius: 14px;
+    background: #fff;
+    box-shadow: 0 8px 40px rgb(22 31 42 / 20%);
+}
+
+#marker-dialog::backdrop {
+    background: rgb(20 30 40 / 25%);
+}
+
+#marker-form,
+#marker-info-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+}
+
+#marker-title {
+    margin-bottom: 6px;
+    font-size: 16px;
+}
+
+#marker-dialog input[type="text"],
+#marker-dialog textarea {
+    width: 100%;
+    padding: 9px;
+    font: inherit;
+    color: inherit;
+    border: 1px solid #d4dbe2;
+    border-radius: 8px;
+    background: #fafbfd;
+}
+
+#marker-dialog textarea {
+    resize: vertical;
+    min-height: 90px;
+}
+
+.dialog-actions {
+    display: flex;
+    gap: 7px;
+}
+
+.dialog-footer {
+    justify-content: flex-end;
+    margin-top: 6px;
+}
+
+#artwork-filename {
+    overflow-wrap: anywhere;
+    color: #657381;
+    font-size: 12px;
+}
+
+#marker-error {
+    color: #a33c43;
+}
+
+#marker-error:empty {
+    display: none;
+}
+
+#editor.busy #marker-layer button,
+#editor.busy #selection-panel button,
+#editor.busy #category-filters button {
+    pointer-events: none;
+}

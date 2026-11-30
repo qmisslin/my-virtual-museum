@@ -1,39 +1,72 @@
 export class EditorFilters {
-    static OPACITY = 0.2;
+    static OPACITY = 0.05;
+
 
     constructor(editor) {
         this.editor = editor;
         this.disabled = new Set();
         this.originals = new Map();
 
+        this.markerVisibility = {
+            template: true,
+            info: true
+        };
+
+        this.artworksVisible = true;
+
         this.container = document.getElementById('category-filters');
 
         for (const category of editor.assets.categories.keys()) {
-            const button = document.createElement('button');
-
-            button.type = 'button';
-            button.textContent = category;
-            button.className = 'active';
-            button.setAttribute('aria-pressed', 'true');
-
-            button.addEventListener('click', () => {
-                const enabled = this.disabled.has(category);
-
+            this.addToggle(category, enabled => {
                 this.setCategory(category, enabled);
-
-                button.classList.toggle('active', enabled);
-                button.setAttribute('aria-pressed', String(enabled));
             });
-
-            this.container.append(button);
         }
+
+        this.addToggle('Templates', enabled => {
+            this.markerVisibility.template = enabled;
+        });
+
+        this.addToggle('Info', enabled => {
+            this.markerVisibility.info = enabled;
+        });
+
+        this.addToggle('Artworks', enabled => {
+            this.artworksVisible = enabled;
+            this.editor.artworks.setVisible(enabled);
+        });
+    }
+
+    addToggle(name, onChange) {
+        const button = document.createElement('button');
+
+        button.type = 'button';
+        button.textContent = name;
+        button.className = 'active';
+        button.setAttribute('aria-pressed', 'true');
+
+        let enabled = true;
+
+        button.addEventListener('click', () => {
+            enabled = !enabled;
+
+            button.classList.toggle('active', enabled);
+            button.setAttribute('aria-pressed', String(enabled));
+
+            onChange(enabled);
+        });
+
+        this.container.append(button);
     }
 
     getCategory(root) {
-        return root.userData.assetId.split('.')[0];
+        return root.userData.assetId?.replace(/\.\d+$/, '') ?? null;
     }
 
     isSelectable(root) {
+        if (root.userData.isMuseumArtwork) {
+            return root.visible && this.artworksVisible;
+        }
+
         return root.visible && !this.disabled.has(this.getCategory(root));
     }
 

@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { EditorSelection } from './selection.js';
 import { EditorFilters } from './filters.js';
+import { EditorMarkers } from './markers.js';
+import { EditorArtworks } from './artworks.js';
+import { MarkerDialog } from './marker-dialog.js';
 
 export class MuseumScene {
     static GRID_SIZE = 1;
@@ -38,6 +41,9 @@ export class MuseumScene {
         this.initializeScene();
         this.filters = new EditorFilters(this);
         this.selection = new EditorSelection(this);
+        this.markers = new EditorMarkers(this);
+        this.artworks = new EditorArtworks(this);
+        this.markerDialog = new MarkerDialog(this);
         this.attachEvents();
         this.resize();
         this.animate();
@@ -130,7 +136,8 @@ export class MuseumScene {
 
         this.raycaster.setFromCamera(this.pointer, this.camera);
 
-        const roots = this.instances.filter(root => this.filters.isSelectable(root));
+        const roots = [...this.instances, ...this.artworks.roots]
+            .filter(root => this.filters.isSelectable(root));
 
         const intersections = this.raycaster.intersectObjects(roots, true);
 
@@ -229,11 +236,26 @@ export class MuseumScene {
     }
 
 
-    add(id, position, rotation = 0) {
+
+    add(id, position, rotation = 0, record = {}) {
         const root = this.assets.instantiate(id);
 
         root.position.copy(this.snap(position || new THREE.Vector3()));
         root.rotation.y = rotation;
+
+        if (Array.isArray(record.quaternion)) {
+            root.quaternion.fromArray(record.quaternion);
+        }
+
+        if (Array.isArray(record.scale)) {
+            root.scale.fromArray(record.scale);
+        }
+
+        if (record.instanceId) {
+            root.userData.instanceId = record.instanceId;
+        }
+
+        this.markers.attach(root, record.markers ?? []);
 
         this.root.add(root);
         this.instances.push(root);
@@ -251,12 +273,18 @@ export class MuseumScene {
     }
 
     remove(root) {
+        if (root.userData.isMuseumArtwork) {
+            this.artworks.removeRoot(root);
+            return;
+        }
+
         if (!this.instances.includes(root)) return;
 
         if (this.selected === root) {
             this.setSelection(null);
         }
 
+        this.markers.detach(root);
         this.filters.restore(root);
 
         root.removeFromParent();
@@ -288,6 +316,8 @@ export class MuseumScene {
         for (const root of [...this.instances]) {
             this.remove(root);
         }
+
+        this.markers.reset();
     }
 
     onDragOver(event) {
@@ -387,5 +417,6 @@ export class MuseumScene {
         this.previousFrame = now;
         this.autoPan(dt);
         this.selection.render();
+        this.markers.update();
     }
 }

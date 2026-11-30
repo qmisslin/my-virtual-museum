@@ -65,8 +65,8 @@ export class MuseumApp {
             this.runOperation(() => this.io.exportGLB());
         });
 
-        document.getElementById('export-png').addEventListener('click', () => {
-            this.runOperation(() => this.io.exportPNG());
+        document.getElementById('export-template').addEventListener('click', () => {
+            this.runOperation(() => this.io.exportTemplate());
         });
 
         document.getElementById('clear').addEventListener('click', () => {
@@ -75,7 +75,7 @@ export class MuseumApp {
         });
 
         window.addEventListener('keydown', event => {
-            if (this.busy || event.repeat) return;
+            if (this.busy || event.repeat || this.editor.markerDialog.dialog.open) return;
 
             if (
                 event.target instanceof HTMLInputElement ||

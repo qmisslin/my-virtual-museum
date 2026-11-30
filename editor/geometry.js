@@ -173,20 +173,13 @@ export class MuseumGeometry {
                     materialIndex: 0
                 }];
 
+
             const indicesByMaterial = new Map();
 
             for (const range of ranges) {
-                const sourceMaterial =
-                    materials[range.materialIndex];
+                const sourceMaterial = materials[range.materialIndex];
 
-                if (!sourceMaterial?.visible) continue;
-
-                if (!indicesByMaterial.has(sourceMaterial)) {
-                    indicesByMaterial.set(sourceMaterial, []);
-                }
-
-                const indices =
-                    indicesByMaterial.get(sourceMaterial);
+                if (!sourceMaterial) continue;
 
                 const start = Math.max(
                     range.start,
@@ -200,6 +193,22 @@ export class MuseumGeometry {
                 );
 
                 for (let i = start; i + 2 < end; i += 3) {
+                    const marker = this.editor.markers.at(node, i);
+
+                    if (!sourceMaterial.visible && !marker) continue;
+
+                    const key = marker || sourceMaterial;
+
+                    if (!indicesByMaterial.has(key)) {
+                        indicesByMaterial.set(key, {
+                            sourceMaterial,
+                            marker,
+                            indices: []
+                        });
+                    }
+
+                    const indices = indicesByMaterial.get(key).indices;
+
                     const a = index ? index.getX(i) : i;
                     const b = index ? index.getX(i + 1) : i + 1;
                     const c = index ? index.getX(i + 2) : i + 2;
@@ -212,10 +221,10 @@ export class MuseumGeometry {
                 }
             }
 
-            for (const [sourceMaterial, indices] of indicesByMaterial) {
+            for (const { sourceMaterial, marker, indices } of indicesByMaterial.values()) {
                 if (!indices.length) continue;
 
-                const geometry = new THREE.BufferGeometry();
+                let geometry = new THREE.BufferGeometry();
 
                 for (const [name, attribute] of Object.entries(local.attributes)) {
                     if (name === 'uv1') continue;
@@ -237,7 +246,16 @@ export class MuseumGeometry {
                     )
                 );
 
+
+                if (marker) {
+                    const compact = geometry.toNonIndexed();
+
+                    geometry.dispose();
+                    geometry = compact;
+                }
+
                 if (!geometry.hasAttribute('normal')) {
+
                     geometry.computeVertexNormals();
                 }
 
@@ -259,6 +277,7 @@ export class MuseumGeometry {
 
                 parts.push({
                     name: `${node.name}-${parts.length}`,
+                    markerKey: marker?.key ?? null,
                     geometry,
                     material,
 

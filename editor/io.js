@@ -6,6 +6,7 @@ import { LightmapAllocator } from './lightmap-allocator.js';
 import { MuseumExporter } from './exporter.js';
 import { MuseumGeometry } from './geometry.js';
 import { MuseumOutput } from './output.js';
+import { TemplateAtlas } from './template-atlas.js';
 
 export class MuseumIO {
     constructor(editor, assets, report) {
@@ -21,17 +22,27 @@ export class MuseumIO {
         this.pendingBake = null;
     }
 
-    manifest() {
+    manifest(atlas) {
         return {
             format: 'my-virtual-museum',
-            version: 3,
+
+            version: 4,
+
+            templateAtlas: {
+                filename: 'template.svg',
+                size: TemplateAtlas.SIZE,
+                texCoord: 0,
+                origin: 'top-left'
+            },
+
 
             instances: this.editor.instances.map((instance) => ({
                 assetId: instance.userData.assetId,
                 instanceId: instance.userData.instanceId,
                 position: instance.position.toArray(),
                 quaternion: instance.quaternion.toArray(),
-                scale: instance.scale.toArray()
+                scale: instance.scale.toArray(),
+                markers: this.editor.markers.serialize(instance, atlas)
             }))
         };
     }
@@ -101,29 +112,22 @@ export class MuseumIO {
             );
         }
 
+
         this.editor.clear();
+        this.editor.markers.reserve(valid);
 
         for (const entry of valid) {
-            const root = this.editor.add(
+            this.editor.add(
                 entry.assetId,
                 new THREE.Vector3().fromArray(
                     entry.position || [0, 0, 0]
-                )
+                ),
+                0,
+                entry
             );
-
-            if (Array.isArray(entry.quaternion)) {
-                root.quaternion.fromArray(entry.quaternion);
-            }
-
-            if (Array.isArray(entry.scale)) {
-                root.scale.fromArray(entry.scale);
-            }
-
-            root.position.y = 0;
-
-            root.userData.instanceId =
-                entry.instanceId || root.userData.instanceId;
         }
+
+        this.editor.markers.reservedNames.clear();
 
         this.editor.setSelection(null);
         this.editor.changed();
@@ -258,10 +262,15 @@ export class MuseumIO {
                     : 0
             });
 
+            const atlas = TemplateAtlas.layout(
+                this.editor.markers.list('template')
+            );
+
             cache.output = this.output.buildOutput(
                 cache,
                 placements,
-                this.manifest()
+                this.manifest(atlas),
+                atlas
             );
 
             await this.atlasRenderer.generatePages(
@@ -356,27 +365,22 @@ export class MuseumIO {
         );
     }
 
-    async exportPNG() {
-        const cache = await this.ensureTextures();
 
-        for (const page of cache.pages) {
-            const png =
-                await this.atlasRenderer.encodeLightmap(page);
+    exportTemplate() {
+        const markers = this.editor.markers.list('template');
 
-            const index = String(page.index).padStart(
-                3,
-                '0'
-            );
-
-            this.download(
-                png,
-                `museum-lightmap-${index}.png`
-            );
+        if (!markers.length) {
+            throw new Error('No templates in the scene');
         }
 
-        this.report(
-            `${cache.pages.length} lightmaps exported`
+        const atlas = TemplateAtlas.layout(markers);
+
+        this.download(
+            TemplateAtlas.svg(atlas),
+            'template.svg'
         );
+
+        this.report(markers.length + ' templates exported');
     }
 
     download(blob, filename) {

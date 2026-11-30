@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { TemplateAtlas } from './template-atlas.js';
 
 export class MuseumOutput {
     constructor(geometry) {
@@ -40,7 +41,44 @@ export class MuseumOutput {
         return mesh;
     }
 
+
+    createMarkerMesh(part, entry, placement, cache, atlas) {
+        const marker = this.geometry.editor.markers.get(
+            entry.instance,
+            part.markerKey
+        );
+
+        if (!marker) {
+            throw new Error('Missing marker: ' + part.markerKey);
+        }
+
+        const mesh = this.createRegularMesh(part, entry, placement);
+
+        mesh.userData.museumMarker =
+            this.geometry.editor.markers.serializeMarker(marker, atlas);
+
+        mesh.name = marker.name;
+
+        if (marker.type === 'template') {
+            const rectangle = atlas.get(marker.id);
+
+            if (!rectangle) {
+                throw new Error('Missing template placement: ' + marker.name);
+            }
+
+            mesh.geometry = TemplateAtlas.transformGeometry(
+                part.geometry,
+                rectangle
+            );
+
+            cache.geometries.add(mesh.geometry);
+        }
+
+        return mesh;
+    }
+
     createInstancedMesh(part, entries, page, cache) {
+
         const mesh = new THREE.InstancedMesh(
             part.geometry,
             part.material,
@@ -96,7 +134,7 @@ export class MuseumOutput {
         return mesh;
     }
 
-    buildOutput(cache, placements, manifest) {
+    buildOutput(cache, placements, manifest, atlas) {
         const output = new THREE.Group();
 
         output.name = 'My Virtual Museum';
@@ -121,7 +159,25 @@ export class MuseumOutput {
                         );
                     }
 
+
+                    if (part.markerKey) {
+                        output.add(
+                            this.createMarkerMesh(
+                                part,
+                                entry,
+                                placement,
+                                cache,
+                                atlas
+                            )
+                        );
+
+                        regularCount++;
+
+                        continue;
+                    }
+
                     if (!this.geometry.canInstance(part.material, entry.matrix)) {
+
                         output.add(
                             this.createRegularMesh(
                                 part,

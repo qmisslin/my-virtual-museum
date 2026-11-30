@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { GlassMaterial } from './glass.js';
+import { MarkerGeometry } from './marker-geometry.js';
 
 export class Assets {
     static URL = new URL('./assets/all.glb', import.meta.url).href;
@@ -99,7 +100,9 @@ export class Assets {
                     copy.emissiveIntensity = Math.max(copy.emissiveIntensity, 3);
                 }
 
-                return GlassMaterial.configureGlassMaterial(copy);
+                return MarkerGeometry.prepareMaterial(
+                    GlassMaterial.configureGlassMaterial(copy)
+                );
             });
             node.material = Array.isArray(node.material) ? materials : materials[0];
             const isLightPathMaterial = materials.some((material) =>

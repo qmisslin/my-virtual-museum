@@ -4,997 +4,1271 @@ import { fileURLToPath } from 'node:url';
 
 class EditorMigration {
     static directory = fileURLToPath(new URL('./editor/', import.meta.url));
-
     static files = new Map();
 
     static read(name) {
-        return readFileSync(this.directory + name, 'utf8').replaceAll('\r\n', '\n');
+        return this.files.get(name) ??
+            readFileSync(this.directory + name, 'utf8').replaceAll('\r\n', '\n');
     }
 
     static stage(name, content) {
         this.files.set(name, content.trim() + '\n');
     }
 
-    static replace(source, search, replacement) {
-        if (!source.includes(search)) {
-            throw new Error('Missing source pattern: ' + search);
+    static patch(name, pattern, replacement) {
+        const source = this.read(name);
+
+        if (!source.includes(pattern)) {
+            throw new Error(name + ': missing pattern: ' + pattern);
         }
 
-        return source.replace(search, () => replacement);
+        this.stage(name, source.replace(pattern, () => replacement));
     }
 
-    static section(source, start, end) {
+    static replaceSection(name, start, end, replacement) {
+        const source = this.read(name);
         const first = source.indexOf(start);
         const last = source.indexOf(end, first + start.length);
 
         if (first === -1 || last === -1) {
-            throw new Error('Unable to extract section: ' + start);
+            throw new Error(name + ': missing section: ' + start);
         }
-
-        return source.slice(first, last);
-    }
-
-    static indent(source) {
-        return source.trim().split('\n').map(line =>
-            line ? '    ' + line : ''
-        ).join('\n');
-    }
-
-    static refactorGlass() {
-        let source = this.read('glass.js');
-
-        source = source.slice(source.indexOf('export function'));
-
-        source = source.replaceAll(
-            'export function ',
-            'static '
-        );
-
-        source = source.replace(
-            /\benvironment\b/g,
-            'GlassMaterial.environment'
-        );
-
-        source = source.replace(
-            'const type = getGlassType(material);',
-            'const type = this.getGlassType(material);'
-        );
-
-        source = source.replace(
-            'material.envMap = getGlassEnvironment();',
-            'material.envMap = this.getGlassEnvironment();'
-        );
-
-        this.stage('glass.js',
-            "import * as THREE from 'three';\n\n" +
-            'export class GlassMaterial {\n' +
-            '    static environment = null;\n\n' +
-            this.indent(source) +
-            '\n}'
-        );
-
-        let assets = this.read('assets.js');
-
-        assets = this.replace(
-            assets,
-            "import { configureGlassMaterial } from './glass.js';",
-            "import { GlassMaterial } from './glass.js';"
-        );
-
-        assets = assets.replaceAll(
-            'configureGlassMaterial(',
-            'GlassMaterial.configureGlassMaterial('
-        );
-
-        this.stage('assets.js', assets);
-    }
-
-    static refactorLightmap() {
-        const source = this.read('lightmap.js');
-
-        const allocator = this.section(
-            source,
-            'export class LightmapAllocator',
-            'export class LightmapRenderer'
-        );
 
         this.stage(
-            'lightmap-allocator.js',
-            allocator
-        );
-
-        let renderer = this.section(
-            source,
-            'export class LightmapRenderer',
-            'function crc32'
-        );
-
-        renderer = renderer.replaceAll(
-            'encodeGrayscalePNG(',
-            'GrayscalePNG.encode('
-        );
-
-        this.stage('lightmap.js',
-            "import * as THREE from 'three';\n" +
-            "import { AtlasRenderer } from './render.js';\n" +
-            "import { AmbientOcclusionBaker } from './ao.js';\n" +
-            "import { GrayscalePNG } from './grayscale-png.js';\n\n" +
-            renderer
-        );
-
-        let png = this.section(
-            source,
-            'function crc32',
-            'async function writeLightmapTexture'
-        );
-
-        png = png.replace(
-            /\b(crc32|createPNGChunk|paethPredictor)\(/g,
-            'GrayscalePNG.$1('
-        );
-
-        png = png.replace(
-            /^function GrayscalePNG\./gm,
-            'static '
-        );
-
-        png = png.replace(
-            'export async function encodeGrayscalePNG',
-            'static async encode'
-        );
-
-        this.stage('grayscale-png.js',
-            'export class GrayscalePNG {\n' +
-            this.indent(png) +
-            '\n}'
-        );
-
-        let exporter = source.slice(
-            source.indexOf('async function writeLightmapTexture')
-        );
-
-        exporter = exporter.replaceAll(
-            'encodeGrayscalePNG(',
-            'GrayscalePNG.encode('
-        );
-
-        exporter = exporter.replaceAll(
-            'writeLightmapTexture(',
-            'MuseumExporter.writeLightmapTexture('
-        );
-
-        exporter = exporter.replace(
-            'async function MuseumExporter.writeLightmapTexture',
-            'static async writeLightmapTexture'
-        );
-
-        exporter = exporter.replace(
-            'export function createMuseumExporter',
-            'static create'
-        );
-
-        exporter = exporter.replaceAll(
-            'LIGHTMAP_EXTENSION',
-            'MuseumExporter.EXTENSION'
-        );
-
-        this.stage('exporter.js',
-            "import * as THREE from 'three';\n" +
-            "import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';\n" +
-            "import { LightmapRenderer } from './lightmap.js';\n" +
-            "import { GrayscalePNG } from './grayscale-png.js';\n\n" +
-            'export class MuseumExporter {\n' +
-            "    static EXTENSION = 'EXT_museum_lightmap';\n\n" +
-            this.indent(exporter) +
-            '\n}'
+            name,
+            source.slice(0, first) + replacement + source.slice(last)
         );
     }
 
-    static refactorIO() {
-        const source = this.read('io.js');
+    static createMarkerGeometry() {
+        this.stage('marker-geometry.js', String.raw`
+import * as THREE from 'three';
 
-        const constants = this.section(
-            source,
-            '    static ATLAS_SIZE',
-            '    constructor('
-        );
+export class MarkerGeometry {
+    static EPSILON = 0.00001;
 
-        let geometry = this.section(
-            source,
-            '    isGlowMaterial(',
-            '    createRegularMesh('
-        );
+    static type(material) {
+        const name = (material?.name || '').trim().toLowerCase();
+        const match = /^(template|info)(?:\.|$)/.exec(name);
 
-        geometry = geometry.replaceAll(
-            'MuseumIO.',
-            'MuseumGeometry.'
-        );
-
-        geometry = geometry.replaceAll(
-            'getGlassType(',
-            'GlassMaterial.getGlassType('
-        );
-
-        geometry = this.replace(
-            geometry,
-            'const materials = Array.isArray(node.material)\n' +
-            '                ? node.material\n' +
-            '                : [node.material];',
-            'const original = this.editor.filters.getMaterial(node);\n' +
-            '            const materials = Array.isArray(original)\n' +
-            '                ? original\n' +
-            '                : [original];'
-        );
-
-        geometry = this.replace(
-            geometry,
-            'const ranges = Array.isArray(node.material)',
-            'const ranges = Array.isArray(original)'
-        );
-
-        this.stage('geometry.js',
-            "import * as THREE from 'three';\n" +
-            "import { LightmapBaker } from 'three-gpu-baker';\n" +
-            "import { GlassMaterial } from './glass.js';\n\n" +
-            'export class MuseumGeometry {\n' +
-            constants +
-            '    constructor(editor, report) {\n' +
-            '        this.editor = editor;\n' +
-            '        this.report = report;\n' +
-            '    }\n\n' +
-            geometry +
-            '}'
-        );
-
-        let output = this.section(
-            source,
-            '    createRegularMesh(',
-            '    createCache('
-        );
-
-        output = output.replaceAll(
-            'this.canInstance(',
-            'this.geometry.canInstance('
-        );
-
-        output = output.replace(
-            'buildOutput(cache, placements)',
-            'buildOutput(cache, placements, manifest)'
-        );
-
-        output = output.replace(
-            'output.userData.museum = this.manifest();',
-            'output.userData.museum = manifest;'
-        );
-
-        this.stage('output.js',
-            "import * as THREE from 'three';\n\n" +
-            'export class MuseumOutput {\n' +
-            '    constructor(geometry) {\n' +
-            '        this.geometry = geometry;\n' +
-            '    }\n\n' +
-            output +
-            '}'
-        );
-
-        let io = this.section(
-            source,
-            'export class MuseumIO',
-            '    isGlowMaterial('
-        ) + source.slice(
-            source.indexOf('    createCache(')
-        );
-
-        io = this.replace(io, constants, '');
-
-        io = this.replace(
-            io,
-            'this.atlasRenderer = new LightmapRenderer(editor);',
-            'this.atlasRenderer = new LightmapRenderer(editor);\n' +
-            '        this.geometry = new MuseumGeometry(editor, report);\n' +
-            '        this.output = new MuseumOutput(this.geometry);'
-        );
-
-        io = io.replaceAll(
-            'MuseumIO.',
-            'MuseumGeometry.'
-        );
-
-        io = io.replaceAll(
-            'this.buildModule(',
-            'this.geometry.buildModule('
-        );
-
-        io = this.replace(
-            io,
-            'cache.output = this.buildOutput(\n' +
-            '                cache,\n' +
-            '                placements\n' +
-            '            );',
-            'cache.output = this.output.buildOutput(\n' +
-            '                cache,\n' +
-            '                placements,\n' +
-            '                this.manifest()\n' +
-            '            );'
-        );
-
-        io = io.replaceAll(
-            'createMuseumExporter(',
-            'MuseumExporter.create('
-        );
-
-        io = io.replaceAll(
-            'this.editor.setSelection([])',
-            'this.editor.setSelection(null)'
-        );
-
-        this.stage('io.js',
-            "import * as THREE from 'three';\n" +
-            "import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';\n" +
-            "import { TextureCompressor } from './texture-compressor.js';\n" +
-            "import { LightmapRenderer } from './lightmap.js';\n" +
-            "import { LightmapAllocator } from './lightmap-allocator.js';\n" +
-            "import { MuseumExporter } from './exporter.js';\n" +
-            "import { MuseumGeometry } from './geometry.js';\n" +
-            "import { MuseumOutput } from './output.js';\n\n" +
-            io
-        );
+        return match?.[1] ?? null;
     }
 
-    static refactorBaking() {
-        let render = this.read('render.js');
+    static prepareMaterial(material) {
+        if (this.type(material) !== 'template') return material;
 
-        render = render.replaceAll(
-            '!node.castShadow',
-            '!this.editor.filters.getCastShadow(node)'
-        );
+        if (!material.isMeshStandardMaterial) {
+            const original = material;
 
-        render = this.replace(
-            render,
-            'const material = Array.isArray(node.material)',
-            'const original = this.editor.filters.getMaterial(node);\n\n' +
-            '                const material = Array.isArray(original)'
-        );
-
-        render = render.replace(
-            'node.material.map((entry)',
-            'original.map((entry)'
-        );
-
-        render = render.replace(
-            'canCastShadow(node.material)',
-            'canCastShadow(original)'
-        );
-
-        render = render.replace(
-            '? node.material\n',
-            '? original\n'
-        );
-
-        this.stage('render.js', render);
-
-        let ao = this.read('ao.js');
-
-        ao = this.replace(
-            ao,
-            'const ranges = Array.isArray(node.material)',
-            'const original = editor.filters.getMaterial(node);\n\n' +
-            '                const ranges = Array.isArray(original)'
-        );
-
-        ao = ao.replace(
-            'node.material[group.materialIndex]',
-            'original[group.materialIndex]'
-        );
-
-        ao = ao.replace(
-            'this.isOccluder(node.material)',
-            'this.isOccluder(original)'
-        );
-
-        this.stage('ao.js', ao);
-    }
-
-    static refactorLibrary() {
-        const app = this.read('app.js');
-
-        let methods = app.slice(
-            app.indexOf('    renderCategories() {'),
-            app.lastIndexOf('\n}\n')
-        );
-
-        methods = methods.replace(
-            'if (this.thumbnails.has(id)) return this.thumbnails.get(id);',
-            'const key = id + ":" + this.rotation;\n' +
-            '        if (this.thumbnails.has(key)) return this.thumbnails.get(key);'
-        );
-
-        methods = methods.replace(
-            'const root = this.assets.instantiate(id);',
-            'const root = this.assets.instantiate(id);\n' +
-            '        root.rotation.y = this.rotation;\n' +
-            '        root.updateMatrixWorld(true);'
-        );
-
-        methods = methods.replace(
-            'this.thumbnails.set(id, data);',
-            'this.thumbnails.set(key, data);'
-        );
-
-        this.stage('library.js',
-            "import * as THREE from 'three';\n\n" +
-            'export class EditorLibrary {\n' +
-            '    constructor(editor, assets) {\n' +
-            '        this.editor = editor;\n' +
-            '        this.assets = assets;\n' +
-            '        this.thumbnails = new Map();\n' +
-            '        this.activeCategory = null;\n' +
-            '        this.rotation = 0;\n' +
-            '        this.previewRenderer = null;\n' +
-            "        this.categories = document.getElementById('categories');\n" +
-            "        this.variations = document.getElementById('variations');\n" +
-            "        document.getElementById('library-left').addEventListener('click', () => this.rotate(false));\n" +
-            "        document.getElementById('library-right').addEventListener('click', () => this.rotate(true));\n" +
-            '        this.renderCategories();\n' +
-            '    }\n\n' +
-            '    rotate(clockwise) {\n' +
-            '        const delta = clockwise ? -Math.PI / 2 : Math.PI / 2;\n' +
-            '        this.rotation = THREE.MathUtils.euclideanModulo(this.rotation + delta, Math.PI * 2);\n' +
-            '        this.editor.placementRotation = this.rotation;\n' +
-            '        this.openCategory(this.activeCategory);\n' +
-            '    }\n\n' +
-            methods +
-            '\n}'
-        );
-    }
-
-    static createFilters() {
-        this.stage('filters.js', String.raw`
-export class EditorFilters {
-    static OPACITY = 0.2;
-
-    constructor(editor) {
-        this.editor = editor;
-        this.disabled = new Set();
-        this.originals = new Map();
-
-        this.container = document.getElementById('category-filters');
-
-        for (const category of editor.assets.categories.keys()) {
-            const button = document.createElement('button');
-
-            button.type = 'button';
-            button.textContent = category;
-            button.className = 'active';
-            button.setAttribute('aria-pressed', 'true');
-
-            button.addEventListener('click', () => {
-                const enabled = this.disabled.has(category);
-
-                this.setCategory(category, enabled);
-
-                button.classList.toggle('active', enabled);
-                button.setAttribute('aria-pressed', String(enabled));
+            material = new THREE.MeshStandardMaterial({
+                name: original.name,
+                side: original.side,
+                userData: { ...original.userData }
             });
 
-            this.container.append(button);
+            original.dispose();
         }
-    }
 
-    getCategory(root) {
-        return root.userData.assetId.split('.')[0];
-    }
-
-    isSelectable(root) {
-        return root.visible && !this.disabled.has(this.getCategory(root));
-    }
-
-    getMaterial(node) {
-        return this.originals.get(node)?.material ?? node.material;
-    }
-
-    getCastShadow(node) {
-        return this.originals.get(node)?.castShadow ?? node.castShadow;
-    }
-
-    fadeMaterial(source) {
-        const material = source.clone();
-
+        material.visible = true;
         material.transparent = true;
-        material.opacity = Math.min(source.opacity, EditorFilters.OPACITY);
+        material.opacity = 0;
         material.depthWrite = false;
+        material.alphaTest = 0;
+        material.alphaHash = false;
+        material.alphaToCoverage = false;
+        material.map = null;
+        material.alphaMap = null;
+        material.normalMap = null;
+        material.roughnessMap = null;
+        material.metalnessMap = null;
+        material.aoMap = null;
+        material.emissiveMap = null;
+        material.vertexColors = false;
+        material.color.setHex(0xffffff);
+        material.emissive.setHex(0x000000);
+        material.emissiveIntensity = 0;
+        material.metalness = 0;
+        material.roughness = 1;
+
+        if (material.isMeshPhysicalMaterial) {
+            material.transmission = 0;
+            material.transmissionMap = null;
+        }
+
         material.needsUpdate = true;
 
         return material;
     }
 
-    fade(root) {
-        root.traverse(node => {
-            if (!node.isMesh || this.originals.has(node)) return;
+    static positionKey(position, index) {
+        const epsilon = this.EPSILON;
 
-            this.originals.set(node, {
-                material: node.material,
-                castShadow: node.castShadow
+        return [
+            Math.round(position.getX(index) / epsilon),
+            Math.round(position.getY(index) / epsilon),
+            Math.round(position.getZ(index) / epsilon)
+        ].join(':');
+    }
+
+    static vertexKey(geometry, index) {
+        const position = geometry.getAttribute('position');
+        const uv = geometry.getAttribute('uv');
+
+        let key = this.positionKey(position, index);
+
+        if (uv) {
+            key += ':' + Math.round(uv.getX(index) / this.EPSILON);
+            key += ':' + Math.round(uv.getY(index) / this.EPSILON);
+        }
+
+        return key;
+    }
+
+    static components(triangles, keyForVertex) {
+        const edges = new Map();
+        const adjacency = triangles.map(() => new Set());
+
+        triangles.forEach((triangle, triangleIndex) => {
+            const keys = triangle.indices.map(keyForVertex);
+
+            for (let i = 0; i < 3; i++) {
+                const edge = [
+                    keys[i],
+                    keys[(i + 1) % 3]
+                ].sort().join('|');
+
+                if (!edges.has(edge)) edges.set(edge, []);
+
+                const neighbors = edges.get(edge);
+
+                for (const neighbor of neighbors) {
+                    adjacency[triangleIndex].add(neighbor);
+                    adjacency[neighbor].add(triangleIndex);
+                }
+
+                neighbors.push(triangleIndex);
+            }
+        });
+
+        const visited = new Set();
+        const components = [];
+
+        for (let i = 0; i < triangles.length; i++) {
+            if (visited.has(i)) continue;
+
+            const component = [];
+            const pending = [i];
+
+            while (pending.length) {
+                const index = pending.pop();
+
+                if (visited.has(index)) continue;
+
+                visited.add(index);
+                component.push(triangles[index]);
+
+                for (const neighbor of adjacency[index]) {
+                    pending.push(neighbor);
+                }
+            }
+
+            components.push(component);
+        }
+
+        return components;
+    }
+
+    static collectTriangles(node) {
+        const geometry = node.geometry;
+        const position = geometry.getAttribute('position');
+
+        if (!position) return [];
+
+        const index = geometry.index;
+        const count = index?.count ?? position.count;
+        const materials = [].concat(node.material);
+
+        const ranges = Array.isArray(node.material)
+            ? geometry.groups
+            : [{ start: 0, count, materialIndex: 0 }];
+
+        const batches = new Map();
+
+        for (const range of ranges) {
+            const material = materials[range.materialIndex];
+            const type = this.type(material);
+
+            if (!type) continue;
+
+            if (!batches.has(range.materialIndex)) {
+                batches.set(range.materialIndex, {
+                    type,
+                    triangles: []
+                });
+            }
+
+            const batch = batches.get(range.materialIndex);
+
+            const start = Math.max(
+                range.start,
+                geometry.drawRange.start
+            );
+
+            const end = Math.min(
+                range.start + range.count,
+                geometry.drawRange.start + geometry.drawRange.count,
+                count
+            );
+
+            for (let i = start; i + 2 < end; i += 3) {
+                batch.triangles.push({
+                    offset: i,
+                    indices: [
+                        index ? index.getX(i) : i,
+                        index ? index.getX(i + 1) : i + 1,
+                        index ? index.getX(i + 2) : i + 2
+                    ]
+                });
+            }
+        }
+
+        return [...batches.values()];
+    }
+
+    static createMarker(root, node, nodeIndex, type, triangles) {
+        const position = node.geometry.getAttribute('position');
+        const uv = node.geometry.getAttribute('uv');
+
+        const indices = triangles.flatMap(triangle => triangle.indices);
+        const vertices = new Map();
+
+        for (const index of indices) {
+            vertices.set(
+                this.positionKey(position, index),
+                new THREE.Vector3().fromBufferAttribute(position, index)
+            );
+        }
+
+        if (triangles.length !== 2 || vertices.size !== 4) {
+            throw new Error(
+                root.name + ': invalid ' + type + ' quad in ' + node.name
+            );
+        }
+
+        const center = new THREE.Vector3();
+
+        for (const vertex of vertices.values()) {
+            center.add(vertex);
+        }
+
+        center.multiplyScalar(0.25);
+
+        let uvBounds = null;
+
+        if (type === 'template') {
+            if (!uv) {
+                throw new Error(root.name + ': template has no UV0');
+            }
+
+            const u = indices.map(index => uv.getX(index));
+            const v = indices.map(index => uv.getY(index));
+
+            uvBounds = {
+                minU: Math.min(...u),
+                minV: Math.min(...v),
+                maxU: Math.max(...u),
+                maxV: Math.max(...v)
+            };
+
+            if (
+                uvBounds.maxU - uvBounds.minU < this.EPSILON ||
+                uvBounds.maxV - uvBounds.minV < this.EPSILON
+            ) {
+                throw new Error(root.name + ': degenerate template UV');
+            }
+
+            for (const index of indices) {
+                const x = uv.getX(index);
+                const y = uv.getY(index);
+
+                const edgeU = Math.min(
+                    Math.abs(x - uvBounds.minU),
+                    Math.abs(x - uvBounds.maxU)
+                );
+
+                const edgeV = Math.min(
+                    Math.abs(y - uvBounds.minV),
+                    Math.abs(y - uvBounds.maxV)
+                );
+
+                if (edgeU > this.EPSILON || edgeV > this.EPSILON) {
+                    throw new Error(root.name + ': template UV must be rectangular');
+                }
+            }
+        }
+
+        const offsets = triangles.map(triangle => triangle.offset);
+        const key = type + ':' + nodeIndex + ':' + Math.min(...offsets);
+
+        return {
+            key,
+            type,
+            root,
+            node,
+            center,
+            indices,
+            offsets,
+            uvBounds
+        };
+    }
+
+    static scan(root) {
+        const markers = [];
+        let nodeIndex = 0;
+
+        root.traverse(node => {
+            if (!node.isMesh || node.userData.isLightPath) return;
+
+            const currentIndex = nodeIndex++;
+
+            for (const batch of this.collectTriangles(node)) {
+                let components = this.components(
+                    batch.triangles,
+                    index => String(index)
+                );
+
+                // Recover shared edges in non-indexed or split geometry.
+                if (components.some(component => component.length !== 2)) {
+                    components = this.components(
+                        batch.triangles,
+                        index => this.vertexKey(node.geometry, index)
+                    );
+                }
+
+                for (const component of components) {
+                    markers.push(
+                        this.createMarker(
+                            root,
+                            node,
+                            currentIndex,
+                            batch.type,
+                            component
+                        )
+                    );
+                }
+            }
+        });
+
+        return markers;
+    }
+
+    static measure(marker) {
+        const geometry = marker.node.geometry;
+        const position = geometry.getAttribute('position');
+        const uv = geometry.getAttribute('uv');
+
+        marker.node.updateWorldMatrix(true, false);
+
+        const indices = marker.indices.slice(0, 3);
+
+        const points = indices.map(index =>
+            new THREE.Vector3()
+                .fromBufferAttribute(position, index)
+                .applyMatrix4(marker.node.matrixWorld)
+        );
+
+        const coordinates = indices.map(index =>
+            new THREE.Vector2().fromBufferAttribute(uv, index)
+        );
+
+        const edge1 = points[1].clone().sub(points[0]);
+        const edge2 = points[2].clone().sub(points[0]);
+
+        const uv1 = coordinates[1].clone().sub(coordinates[0]);
+        const uv2 = coordinates[2].clone().sub(coordinates[0]);
+
+        const determinant = uv1.x * uv2.y - uv1.y * uv2.x;
+
+        if (Math.abs(determinant) < this.EPSILON ** 2) {
+            throw new Error('Degenerate UV triangle: ' + marker.name);
+        }
+
+        const directionU = edge1.clone()
+            .multiplyScalar(uv2.y)
+            .addScaledVector(edge2, -uv1.y)
+            .divideScalar(determinant);
+
+        const directionV = edge2.clone()
+            .multiplyScalar(uv1.x)
+            .addScaledVector(edge1, -uv2.x)
+            .divideScalar(determinant);
+
+        const bounds = marker.uvBounds;
+
+        return {
+            width: directionU.length() * (bounds.maxU - bounds.minU),
+            height: directionV.length() * (bounds.maxV - bounds.minV)
+        };
+    }
+}
+`);
+    }
+
+    static createMarkers() {
+        this.stage('markers.js', String.raw`
+import * as THREE from 'three';
+import { MarkerGeometry } from './marker-geometry.js';
+
+export class EditorMarkers {
+    constructor(editor) {
+        this.editor = editor;
+        this.layer = document.getElementById('marker-layer');
+
+        this.records = new Map();
+        this.byRoot = new Map();
+        this.byNode = new Map();
+
+        this.counters = {
+            template: 0,
+            info: 0
+        };
+
+        this.reservedNames = new Set();
+        this.point = new THREE.Vector3();
+    }
+
+    reserve(instances) {
+        this.reservedNames.clear();
+
+        for (const instance of instances) {
+            for (const marker of instance.markers ?? []) {
+                this.reservedNames.add(marker.name);
+            }
+        }
+    }
+
+    reset() {
+        this.counters.template = 0;
+        this.counters.info = 0;
+        this.reservedNames.clear();
+    }
+
+    isNameAvailable(name, current = null) {
+        for (const marker of this.records.values()) {
+            if (marker !== current && marker.name === name) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    nextName(type) {
+        const prefix = type === 'template' ? 'T' : 'I';
+
+        let name;
+
+        do {
+            name = prefix + (++this.counters[type]);
+        } while (
+            this.reservedNames.has(name) ||
+            !this.isNameAvailable(name)
+        );
+
+        return name;
+    }
+
+    attach(root, saved = []) {
+        const markers = MarkerGeometry.scan(root);
+
+        const savedRecords = new Map(
+            saved.map(record => [record.key, record])
+        );
+
+        this.byRoot.set(root, new Map());
+
+        for (const marker of markers) {
+            const previous = savedRecords.get(marker.key);
+
+            marker.id = root.userData.instanceId + '/' + marker.key;
+
+            marker.name = previous?.name || this.nextName(marker.type);
+
+            if (!this.isNameAvailable(marker.name)) {
+                marker.name = this.nextName(marker.type);
+            }
+
+            marker.description = previous?.description ?? '';
+
+            marker.artwork = previous?.artwork
+                ? structuredClone(previous.artwork)
+                : null;
+
+            marker.element = document.createElement('button');
+            marker.element.type = 'button';
+            marker.element.className = 'marker-label';
+            marker.element.textContent = marker.name;
+
+            marker.element.addEventListener('click', event => {
+                event.stopPropagation();
+                this.editor.markerDialog.open(marker);
             });
 
-            node.material = Array.isArray(node.material)
-                ? node.material.map(material => this.fadeMaterial(material))
-                : this.fadeMaterial(node.material);
+            this.records.set(marker.id, marker);
+            this.byRoot.get(root).set(marker.key, marker);
 
-            node.castShadow = false;
-        });
+            if (!this.byNode.has(marker.node)) {
+                this.byNode.set(marker.node, new Map());
+            }
+
+            for (const offset of marker.offsets) {
+                this.byNode.get(marker.node).set(offset, marker);
+            }
+
+            this.layer.append(marker.element);
+        }
     }
 
-    restore(root) {
+    detach(root) {
+        const markers = this.byRoot.get(root);
+
+        if (!markers) return;
+
+        for (const marker of markers.values()) {
+            this.editor.artworks.remove(marker, false);
+
+            marker.element.remove();
+
+            this.records.delete(marker.id);
+            this.byNode.delete(marker.node);
+        }
+
+        this.byRoot.delete(root);
+    }
+
+    get(root, key) {
+        return this.byRoot.get(root)?.get(key) ?? null;
+    }
+
+    at(node, offset) {
+        return this.byNode.get(node)?.get(offset) ?? null;
+    }
+
+    list(type) {
+        return [...this.records.values()].filter(
+            marker => !type || marker.type === type
+        );
+    }
+
+    rename(marker, name, description = '') {
+        const normalized = name.trim();
+
+        if (!normalized) {
+            throw new Error('Marker name cannot be empty');
+        }
+
+        if (!this.isNameAvailable(normalized, marker)) {
+            throw new Error('Marker name already exists: ' + normalized);
+        }
+
+        marker.name = normalized;
+        marker.description = description;
+        marker.element.textContent = normalized;
+
+        this.editor.changed();
+    }
+
+    serializeMarker(marker, atlas = null) {
+        const record = {
+            id: marker.id,
+            key: marker.key,
+            type: marker.type,
+            name: marker.name
+        };
+
+        if (marker.type === 'info') {
+            record.description = marker.description;
+            record.artwork = this.editor.artworks.serialize(marker);
+        }
+
+        if (marker.type === 'template') {
+            const rectangle = atlas?.get(marker.id);
+
+            if (rectangle) {
+                record.atlas = {
+                    x: rectangle.x,
+                    y: rectangle.y,
+                    width: rectangle.width,
+                    height: rectangle.height
+                };
+            }
+        }
+
+        return record;
+    }
+
+    serialize(root, atlas = null) {
+        const markers = this.byRoot.get(root);
+
+        if (!markers) return [];
+
+        return [...markers.values()].map(
+            marker => this.serializeMarker(marker, atlas)
+        );
+    }
+
+    update() {
+        const rect = this.editor.canvas.getBoundingClientRect();
+        const camera = this.editor.camera;
+
+        for (const marker of this.records.values()) {
+            const enabled = this.editor.filters.markerVisibility[marker.type];
+
+            if (!enabled || !marker.root.visible) {
+                marker.element.hidden = true;
+                continue;
+            }
+
+            this.point.copy(marker.center);
+
+            marker.node.localToWorld(this.point);
+
+            this.point.project(camera);
+
+            const visible =
+                this.point.x >= -1 &&
+                this.point.x <= 1 &&
+                this.point.y >= -1 &&
+                this.point.y <= 1 &&
+                this.point.z >= -1 &&
+                this.point.z <= 1;
+
+            marker.element.hidden = !visible;
+
+            if (!visible) continue;
+
+            const x = rect.left + (this.point.x + 1) * rect.width / 2;
+            const y = rect.top + (1 - this.point.y) * rect.height / 2;
+
+            marker.element.style.left = x + 'px';
+            marker.element.style.top = y + 'px';
+        }
+    }
+}
+`);
+    }
+
+    static createArtworks() {
+        this.stage('artworks.js', String.raw`
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+export class EditorArtworks {
+    constructor(editor) {
+        this.editor = editor;
+        this.loader = new GLTFLoader();
+        this.objects = new Map();
+    }
+
+    get roots() {
+        return [...this.objects.values()];
+    }
+
+    serialize(marker) {
+        const root = this.objects.get(marker.id);
+
+        if (!root) {
+            if (!marker.artwork) return null;
+
+            return {
+                ...structuredClone(marker.artwork),
+                name: marker.name
+            };
+        }
+
+        return {
+            name: marker.name,
+            filename: root.userData.filename,
+            position: root.position.toArray(),
+            quaternion: root.quaternion.toArray(),
+            scale: root.scale.toArray()
+        };
+    }
+
+    async load(marker, file) {
+        if (marker.type !== 'info') {
+            throw new Error('Artworks require an info marker');
+        }
+
+        if (!/\.glb$/i.test(file.name)) {
+            throw new Error('Expected a GLB file');
+        }
+
+        const previous = this.serialize(marker);
+
+        const gltf = await this.loader.parseAsync(
+            await file.arrayBuffer(),
+            ''
+        );
+
+        const root = new THREE.Group();
+
+        root.name = marker.name;
+        root.userData.isMuseumArtwork = true;
+        root.userData.markerId = marker.id;
+        root.userData.filename = file.name;
+
+        root.add(gltf.scene);
+
+        if (previous) {
+            root.position.fromArray(previous.position);
+            root.quaternion.fromArray(previous.quaternion);
+            root.scale.fromArray(previous.scale);
+        } else {
+            root.position.copy(marker.center);
+            marker.node.localToWorld(root.position);
+        }
+
         root.traverse(node => {
-            const original = this.originals.get(node);
-
-            if (!original) return;
-
-            for (const material of [].concat(node.material)) {
-                material.dispose();
+            if (node.isLight) {
+                node.visible = false;
             }
 
-            node.material = original.material;
-            node.castShadow = original.castShadow;
-
-            this.originals.delete(node);
+            if (node.isMesh) {
+                node.castShadow = false;
+                node.receiveShadow = false;
+            }
         });
+
+        this.remove(marker, false);
+
+        root.visible = this.editor.filters.artworksVisible;
+
+        this.editor.root.add(root);
+        this.objects.set(marker.id, root);
+
+        marker.artwork = this.serialize(marker);
+
+        this.editor.setSelection(root);
+        this.editor.changed();
+
+        return root;
     }
 
-    apply(root) {
-        if (this.isSelectable(root)) {
-            this.restore(root);
-        } else {
-            this.fade(root);
-        }
-    }
-
-    setCategory(category, enabled) {
-        if (enabled) {
-            this.disabled.delete(category);
-        } else {
-            this.disabled.add(category);
+    setVisible(visible) {
+        for (const root of this.objects.values()) {
+            root.visible = visible;
         }
 
-        for (const root of this.editor.instances) {
-            if (this.getCategory(root) === category) {
-                this.apply(root);
-            }
-        }
-
-        if (this.editor.selected && !this.isSelectable(this.editor.selected)) {
+        if (
+            !visible &&
+            this.editor.selected?.userData.isMuseumArtwork
+        ) {
             this.editor.setSelection(null);
         }
 
         this.editor.selection.hover(null);
     }
+
+    removeRoot(root) {
+        const marker = this.editor.markers.records.get(
+            root.userData.markerId
+        );
+
+        if (marker) this.remove(marker);
+    }
+
+    remove(marker, notify = true) {
+        const root = this.objects.get(marker.id);
+
+        if (root) {
+            if (this.editor.selected === root) {
+                this.editor.setSelection(null);
+            }
+
+            root.removeFromParent();
+
+            this.objects.delete(marker.id);
+            this.disposeObject(root);
+
+            this.editor.selection.hover(null);
+        }
+
+        marker.artwork = null;
+
+        if (notify) this.editor.changed();
+    }
+
+    disposeObject(root) {
+        const geometries = new Set();
+        const materials = new Set();
+        const textures = new Set();
+
+        root.traverse(node => {
+            node.shadow?.dispose();
+
+            if (node.isInstancedMesh) {
+                node.dispose();
+            }
+
+            if (node.geometry) {
+                geometries.add(node.geometry);
+            }
+
+            for (const material of [].concat(node.material || [])) {
+                if (!material) continue;
+
+                materials.add(material);
+
+                for (const value of Object.values(material)) {
+                    if (value?.isTexture) {
+                        textures.add(value);
+                    }
+                }
+            }
+        });
+
+        for (const geometry of geometries) geometry.dispose();
+        for (const material of materials) material.dispose();
+        for (const texture of textures) texture.dispose();
+    }
 }
 `);
     }
 
-    static createSelection() {
-        this.stage('selection.js', String.raw`
-import * as THREE from 'three';
-import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { OutlinePass } from 'three/addons/postprocessing/OutlinePass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-
-export class EditorSelection {
-    static MAX_LIGHTS = 8;
-    static OUTLINE_COLOR = 0xd87920;
-    static HOVER_COLOR = 0xffffff;
-
+    static createMarkerDialog() {
+        this.stage('marker-dialog.js', String.raw`
+export class MarkerDialog {
     constructor(editor) {
         this.editor = editor;
-        this.object = null;
-        this.dragging = false;
 
-        this.toolbar = document.getElementById('selection-panel');
+        this.dialog = document.getElementById('marker-dialog');
+        this.form = document.getElementById('marker-form');
+        this.title = document.getElementById('marker-title');
+        this.name = document.getElementById('marker-name');
+        this.description = document.getElementById('marker-description');
+        this.infoFields = document.getElementById('marker-info-fields');
+        this.file = document.getElementById('artwork-file');
+        this.filename = document.getElementById('artwork-filename');
+        this.error = document.getElementById('marker-error');
+        this.removeButton = document.getElementById('remove-artwork');
 
-        this.composer = new EffectComposer(editor.renderer);
-        this.composer.addPass(new RenderPass(editor.root, editor.camera));
+        this.marker = null;
+        this.removeRequested = false;
+        this.busy = false;
 
-        this.outline = this.createOutline(EditorSelection.OUTLINE_COLOR, 3);
-        this.hoverOutline = this.createOutline(EditorSelection.HOVER_COLOR, 2);
-
-        this.composer.addPass(this.outline);
-        this.composer.addPass(this.hoverOutline);
-        this.composer.addPass(new OutputPass());
-
-        this.gizmo = new TransformControls(editor.camera, editor.canvas);
-
-        this.gizmo.setMode('translate');
-        this.gizmo.setSpace('world');
-        this.gizmo.setSize(0.85);
-        this.gizmo.showY = false;
-
-        editor.root.add(this.gizmo.getHelper());
-
-        this.gizmo.addEventListener('dragging-changed', event => {
-            this.dragging = event.value;
-
-            if (!event.value) {
-                editor.edgePointer = null;
-            }
-        });
-
-        this.gizmo.addEventListener('objectChange', () => {
-            if (!this.object) return;
-
-            this.object.position.x = Math.round(this.object.position.x);
-            this.object.position.y = 0;
-            this.object.position.z = Math.round(this.object.position.z);
-
-            editor.changed();
-        });
-
-        document.getElementById('rotate-cw').addEventListener('click', () => this.rotate(true));
-        document.getElementById('rotate-ccw').addEventListener('click', () => this.rotate(false));
-        document.getElementById('delete-selection').addEventListener('click', () => editor.removeSelection());
-    }
-
-    createOutline(color, strength) {
-        const pass = new OutlinePass(
-            new THREE.Vector2(1, 1),
-            this.editor.root,
-            this.editor.camera
+        document.getElementById('load-artwork').addEventListener(
+            'click',
+            () => this.file.click()
         );
 
-        pass.visibleEdgeColor.set(color);
-        pass.hiddenEdgeColor.set(color);
+        this.file.addEventListener('change', () => {
+            const file = this.file.files?.[0];
 
-        pass.downSampleRatio = 1;
-        pass.edgeStrength = strength;
-        pass.edgeGlow = 0;
-        pass.edgeThickness = 1;
-        pass.pulsePeriod = 0;
+            if (!file) return;
 
-        pass.selectedObjects = [];
-
-        return pass;
-    }
-
-    set(root) {
-        this.object = root && this.editor.filters.isSelectable(root)
-            ? root
-            : null;
-
-        this.outline.selectedObjects = this.object ? [this.object] : [];
-
-        this.hover(null);
-        this.updateLights();
-
-        this.gizmo.detach();
-
-        if (this.object) {
-            this.gizmo.attach(this.object);
-        }
-
-        this.toolbar.hidden = !this.object;
-
-        this.editor.onUpdate?.();
-    }
-
-    updateLights() {
-        let count = 0;
-
-        for (const instance of this.editor.instances) {
-            instance.traverse(node => {
-                if (!node.isSpotLight || !node.userData.isMuseumSpot) return;
-
-                const enabled = instance === this.object &&
-                    count < EditorSelection.MAX_LIGHTS;
-
-                if (!enabled && node.visible && node.shadow) {
-                    node.shadow.dispose();
-                    node.shadow.map = null;
-                    node.shadow.mapPass = null;
-                }
-
-                if (enabled) {
-                    count++;
-                    node.shadow.needsUpdate = true;
-                }
-
-                node.visible = enabled;
-            });
-        }
-    }
-
-    hover(root) {
-        this.hoverOutline.selectedObjects =
-            root && root !== this.object ? [root] : [];
-    }
-
-    rotate(clockwise) {
-        if (!this.object || this.dragging) return;
-
-        this.object.rotation.y += clockwise
-            ? -Math.PI / 2
-            : Math.PI / 2;
-
-        this.editor.changed();
-    }
-
-    updateToolbar() {
-        if (!this.object) {
-            this.toolbar.hidden = true;
-            return;
-        }
-
-        const bounds = new THREE.Box3();
-        const box = new THREE.Box3();
-
-        this.object.updateWorldMatrix(true, true);
-
-        this.object.traverseVisible(node => {
-            if (!node.isMesh || node.userData.isLightPath) return;
-
-            if (!node.geometry.boundingBox) {
-                node.geometry.computeBoundingBox();
-            }
-
-            box.copy(node.geometry.boundingBox);
-            box.applyMatrix4(node.matrixWorld);
-            bounds.union(box);
+            this.removeRequested = false;
+            this.filename.textContent = file.name;
+            this.removeButton.hidden = false;
         });
 
-        const point = bounds.isEmpty()
-            ? this.object.getWorldPosition(new THREE.Vector3())
-            : bounds.getCenter(new THREE.Vector3());
+        this.removeButton.addEventListener('click', () => {
+            this.removeRequested = true;
+            this.file.value = '';
+            this.filename.textContent = 'No artwork';
+            this.removeButton.hidden = true;
+        });
 
-        if (!bounds.isEmpty()) {
-            point.y = bounds.max.y;
-        }
+        document.getElementById('cancel-marker').addEventListener(
+            'click',
+            () => {
+                if (!this.busy) this.dialog.close();
+            }
+        );
 
-        point.project(this.editor.camera);
+        this.dialog.addEventListener('cancel', event => {
+            if (this.busy) event.preventDefault();
+        });
 
-        if (
-            point.x < -1 || point.x > 1 ||
-            point.y < -1 || point.y > 1 ||
-            point.z < -1 || point.z > 1
-        ) {
-            this.toolbar.hidden = true;
+        this.form.addEventListener('submit', event => {
+            event.preventDefault();
+            this.save();
+        });
+    }
+
+    open(marker) {
+        if (this.dialog.open || this.busy) return;
+
+        this.marker = marker;
+        this.removeRequested = false;
+        this.file.value = '';
+        this.error.textContent = '';
+
+        this.title.textContent = marker.type === 'template'
+            ? 'Edit template'
+            : 'Edit info';
+
+        this.name.value = marker.name;
+        this.description.value = marker.description;
+
+        this.infoFields.hidden = marker.type !== 'info';
+
+        const artwork = this.editor.artworks.serialize(marker);
+
+        this.filename.textContent = artwork?.filename ?? 'No artwork';
+        this.removeButton.hidden = !artwork;
+
+        this.editor.pointerDown = null;
+        this.editor.selection.hover(null);
+
+        this.dialog.showModal();
+        this.name.focus();
+        this.name.select();
+    }
+
+    async save() {
+        if (!this.marker || this.busy) return;
+
+        const marker = this.marker;
+        const name = this.name.value.trim();
+
+        this.error.textContent = '';
+
+        if (!name) {
+            this.error.textContent = 'Name cannot be empty';
             return;
         }
 
-        const rect = this.editor.canvas.getBoundingClientRect();
+        if (!this.editor.markers.isNameAvailable(name, marker)) {
+            this.error.textContent = 'Name already exists';
+            return;
+        }
 
-        this.toolbar.hidden = false;
+        this.busy = true;
 
-        const x = rect.left + (point.x + 1) * rect.width / 2;
-        const y = rect.top + (1 - point.y) * rect.height / 2;
+        const controls = this.form.querySelectorAll(
+            'button, input, textarea'
+        );
 
-        this.toolbar.style.left = x + 'px';
-        this.toolbar.style.top = (y - 12) + 'px';
-    }
+        for (const control of controls) {
+            control.disabled = true;
+        }
 
-    resize(width, height) {
-        this.composer.setSize(width, height);
-    }
+        try {
+            if (marker.type === 'info') {
+                const file = this.file.files?.[0];
 
-    render() {
-        this.composer.render();
-        this.updateToolbar();
+                if (this.removeRequested) {
+                    this.editor.artworks.remove(marker);
+                } else if (file) {
+                    await this.editor.artworks.load(marker, file);
+                }
+            }
+
+            this.editor.markers.rename(
+                marker,
+                name,
+                marker.type === 'info' ? this.description.value : ''
+            );
+
+            const artwork = this.editor.artworks.objects.get(marker.id);
+
+            if (artwork) {
+                artwork.name = name;
+            }
+
+            this.dialog.close();
+        } catch (error) {
+            this.error.textContent = error.message;
+            console.error(error);
+        } finally {
+            this.busy = false;
+
+            for (const control of controls) {
+                control.disabled = false;
+            }
+        }
     }
 }
 `);
     }
 
-    static refactorScene() {
-        let scene = this.read('scene.js');
+    static createTemplateAtlas() {
+        this.stage('template-atlas.js', String.raw`
+import { MarkerGeometry } from './marker-geometry.js';
 
-        scene = scene.replace(
-            /import \{ TransformControls \}[^\n]*\n/,
-            ''
-        );
+export class TemplateAtlas {
+    static SIZE = 4096;
+    static PADDING_RATIO = 0.015;
+    static NAMESPACE = 'http://www.w3.org/2000/svg';
 
-        scene = scene.replace(
-            /import \{ EffectComposer \}[^\n]*\n/,
-            ''
-        );
+    static pack(entries, size, padding) {
+        const placements = new Map();
 
-        scene = scene.replace(
-            /import \{ RenderPass \}[^\n]*\n/,
-            ''
-        );
+        let x = 0;
+        let y = 0;
+        let rowHeight = 0;
 
-        scene = scene.replace(
-            /import \{ OutlinePass \}[^\n]*\n/,
-            ''
-        );
+        for (const entry of entries) {
+            const width = entry.width + padding * 2;
+            const height = entry.height + padding * 2;
 
-        scene = scene.replace(
-            /import \{ OutputPass \}[^\n]*\n/,
-            ''
-        );
+            if (width > size || height > size) return null;
 
-        scene = scene.replace(
-            "import * as THREE from 'three';",
-            "import * as THREE from 'three';\n" +
-            "import { EditorSelection } from './selection.js';\n" +
-            "import { EditorFilters } from './filters.js';"
-        );
-
-        scene = scene.replace(
-            'this.selection = [];',
-            'this.placementRotation = 0;'
-        );
-
-        scene = scene.replace(
-            '        this.gizmoDragging = false;\n' +
-            '        this.lastGizmoPosition = new THREE.Vector3();\n' +
-            '        this.dragOrigin = new THREE.Vector3();\n' +
-            '        this.dragPositions = new Map();\n',
-            ''
-        );
-
-        scene = scene.replace(
-            'this.initializeGizmo();\n' +
-            '        this.initializeOutlines();',
-            'this.filters = new EditorFilters(this);\n' +
-            '        this.selection = new EditorSelection(this);'
-        );
-
-        scene = scene.replace(
-            '        this.gizmoPivot = new THREE.Object3D();\n' +
-            '        this.root.add(this.gizmoPivot);\n',
-            ''
-        );
-
-        const previousSelection = this.section(
-            scene,
-            '    initializeGizmo() {',
-            '    attachEvents() {'
-        );
-
-        scene = this.replace(
-            scene,
-            previousSelection,
-            String.raw`
-    get selected() {
-        return this.selection.object;
-    }
-
-    get gizmo() {
-        return this.selection.gizmo;
-    }
-
-    get gizmoDragging() {
-        return this.selection.dragging;
-    }
-
-`
-        );
-
-        scene = scene.replaceAll(
-            'this.setSelection([])',
-            'this.setSelection(null)'
-        );
-
-        scene = scene.replace(
-            'this.composer.setSize(width, height);',
-            'this.selection.resize(width, height);'
-        );
-
-        const previousPick = this.section(
-            scene,
-            '    pick(event) {',
-            '    onPointerDown(event) {'
-        );
-
-        scene = this.replace(
-            scene,
-            previousPick,
-            String.raw`
-    pick(event) {
-        const rect = this.canvas.getBoundingClientRect();
-
-        if (
-            event.clientX < rect.left ||
-            event.clientY < rect.top ||
-            event.clientX > rect.right ||
-            event.clientY > rect.bottom
-        ) {
-            return null;
-        }
-
-        this.pointer.set(
-            (event.clientX - rect.left) / rect.width * 2 - 1,
-            -(event.clientY - rect.top) / rect.height * 2 + 1
-        );
-
-        this.raycaster.setFromCamera(this.pointer, this.camera);
-
-        const roots = this.instances.filter(root => this.filters.isSelectable(root));
-
-        const intersections = this.raycaster.intersectObjects(roots, true);
-
-        for (const hit of intersections) {
-            const material = Array.isArray(hit.object.material)
-                ? hit.object.material[hit.face?.materialIndex ?? 0]
-                : hit.object.material;
-
-            if (!material?.visible || material.opacity === 0) continue;
-
-            let parent = hit.object;
-            let visible = true;
-
-            while (parent && !roots.includes(parent)) {
-                if (!parent.visible || parent.userData.isLightPath) {
-                    visible = false;
-                    break;
-                }
-
-                parent = parent.parent;
+            if (x + width > size) {
+                x = 0;
+                y += rowHeight;
+                rowHeight = 0;
             }
 
-            if (visible && parent) return parent;
+            if (y + height > size) return null;
+
+            placements.set(entry.marker.id, {
+                marker: entry.marker,
+                x: (x + padding) / size,
+                y: (y + padding) / size,
+                width: entry.width / size,
+                height: entry.height / size
+            });
+
+            x += width;
+            rowHeight = Math.max(rowHeight, height);
         }
 
-        return null;
+        return placements;
     }
 
-`
+    static layout(markers) {
+        if (!markers.length) return new Map();
+
+        const entries = markers.map(marker => ({
+            marker,
+            ...MarkerGeometry.measure(marker)
+        }));
+
+        entries.sort((a, b) =>
+            b.height - a.height ||
+            b.width - a.width ||
+            a.marker.id.localeCompare(b.marker.id)
         );
 
-        scene = this.replace(
-            scene,
-            '        this.hoverOutline.selectedObjects = [];\n' +
-            '        const hovered = this.pick(event);\n' +
-            '        if (hovered && !this.selection.includes(hovered)) this.hoverOutline.selectedObjects = [hovered];',
-            '        this.selection.hover(this.pick(event));'
+        let maximum = 0;
+
+        for (const entry of entries) {
+            if (
+                !Number.isFinite(entry.width) ||
+                !Number.isFinite(entry.height) ||
+                entry.width <= 0 ||
+                entry.height <= 0
+            ) {
+                throw new Error(
+                    'Invalid template dimensions: ' + entry.marker.name
+                );
+            }
+
+            maximum = Math.max(maximum, entry.width, entry.height);
+        }
+
+        const padding = maximum * this.PADDING_RATIO;
+
+        const area = entries.reduce(
+            (sum, entry) =>
+                sum +
+                (entry.width + padding * 2) *
+                (entry.height + padding * 2),
+            0
         );
 
-        const previousPointerUp = this.section(
-            scene,
-            '    onPointerUp(event) {',
-            '    onWheel(event) {'
+        let size = Math.max(
+            maximum + padding * 2,
+            Math.sqrt(area)
         );
 
-        scene = this.replace(
-            scene,
-            previousPointerUp,
-            String.raw`
-    onPointerUp(event) {
-        if (!this.pointerDown) return;
+        while (true) {
+            const result = this.pack(entries, size, padding);
 
-        const down = this.pointerDown;
+            if (result) return result;
 
-        this.pointerDown = null;
-
-        if (
-            !down.moved &&
-            down.button === 0 &&
-            !this.gizmoDragging &&
-            !this.gizmo.axis &&
-            down.hit
-        ) {
-            this.setSelection(down.hit);
+            size *= 1.08;
         }
     }
 
-`
+    static transformGeometry(geometry, rectangle) {
+        const result = geometry.clone();
+        const uv = result.getAttribute('uv');
+
+        if (!uv) {
+            result.dispose();
+            throw new Error('Missing template UV0');
+        }
+
+        const bounds = rectangle.marker.uvBounds;
+
+        const width = bounds.maxU - bounds.minU;
+        const height = bounds.maxV - bounds.minV;
+
+        for (let i = 0; i < uv.count; i++) {
+            const u = (uv.getX(i) - bounds.minU) / width;
+            const v = (uv.getY(i) - bounds.minV) / height;
+
+            uv.setXY(
+                i,
+                rectangle.x + u * rectangle.width,
+                rectangle.y + v * rectangle.height
+            );
+        }
+
+        uv.needsUpdate = true;
+
+        return result;
+    }
+
+    static element(name, attributes = {}) {
+        const element = document.createElementNS(
+            this.NAMESPACE,
+            name
         );
 
-        const previousInstances = this.section(
-            scene,
-            '    add(id, position) {',
-            '    onDragOver(event) {'
+        for (const [key, value] of Object.entries(attributes)) {
+            element.setAttribute(key, String(value));
+        }
+
+        return element;
+    }
+
+    static svg(layout) {
+        const size = this.SIZE;
+
+        const svg = this.element('svg', {
+            width: size,
+            height: size,
+            viewBox: '0 0 ' + size + ' ' + size
+        });
+
+        svg.setAttribute('xmlns', this.NAMESPACE);
+
+        for (const rectangle of layout.values()) {
+            const marker = rectangle.marker;
+
+            const x = rectangle.x * size;
+            const y = rectangle.y * size;
+            const width = rectangle.width * size;
+            const height = rectangle.height * size;
+
+            const group = this.element('g', {
+                id: marker.id.replace(/[^a-zA-Z0-9_-]/g, '_'),
+                'data-template-name': marker.name
+            });
+
+            const stroke = Math.min(1.5, width / 10, height / 10);
+
+            const border = this.element('rect', {
+                x: x + stroke / 2,
+                y: y + stroke / 2,
+                width: width - stroke,
+                height: height - stroke,
+                fill: 'none',
+                stroke: '#c76a20',
+                'stroke-width': stroke
+            });
+
+            const fontSize = Math.min(
+                height * 0.3,
+                width * 0.8 / Math.max(1, marker.name.length * 0.65)
+            );
+
+            const label = this.element('text', {
+                x: x + width / 2,
+                y: y + height / 2,
+                'font-size': fontSize,
+                'font-family': 'sans-serif',
+                'text-anchor': 'middle',
+                'dominant-baseline': 'central',
+                fill: '#c76a20'
+            });
+
+            label.textContent = marker.name;
+
+            group.append(border, label);
+            svg.append(group);
+        }
+
+        return new Blob(
+            [new XMLSerializer().serializeToString(svg)],
+            { type: 'image/svg+xml;charset=utf-8' }
+        );
+    }
+}
+`);
+    }
+
+    static updateAssets() {
+        this.patch(
+            'assets.js',
+            "import { GlassMaterial } from './glass.js';",
+            "import { GlassMaterial } from './glass.js';\n" +
+            "import { MarkerGeometry } from './marker-geometry.js';"
         );
 
-        scene = this.replace(
-            scene,
-            previousInstances,
+        this.patch(
+            'assets.js',
+            'return GlassMaterial.configureGlassMaterial(copy);',
+            'return MarkerGeometry.prepareMaterial(\n' +
+            '                    GlassMaterial.configureGlassMaterial(copy)\n' +
+            '                );'
+        );
+    }
+
+    static updateScene() {
+        this.patch(
+            'scene.js',
+            "import { EditorFilters } from './filters.js';",
+            "import { EditorFilters } from './filters.js';\n" +
+            "import { EditorMarkers } from './markers.js';\n" +
+            "import { EditorArtworks } from './artworks.js';\n" +
+            "import { MarkerDialog } from './marker-dialog.js';"
+        );
+
+        this.patch(
+            'scene.js',
+            'this.selection = new EditorSelection(this);',
+            'this.selection = new EditorSelection(this);\n' +
+            '        this.markers = new EditorMarkers(this);\n' +
+            '        this.artworks = new EditorArtworks(this);\n' +
+            '        this.markerDialog = new MarkerDialog(this);'
+        );
+
+        this.patch(
+            'scene.js',
+            'const roots = this.instances.filter(root => this.filters.isSelectable(root));',
+            'const roots = [...this.instances, ...this.artworks.roots]\n' +
+            '            .filter(root => this.filters.isSelectable(root));'
+        );
+
+        this.replaceSection(
+            'scene.js',
+            '    add(id, position, rotation = 0) {',
+            '    setSelection(root) {',
             String.raw`
-    add(id, position, rotation = 0) {
+    add(id, position, rotation = 0, record = {}) {
         const root = this.assets.instantiate(id);
 
         root.position.copy(this.snap(position || new THREE.Vector3()));
         root.rotation.y = rotation;
+
+        if (Array.isArray(record.quaternion)) {
+            root.quaternion.fromArray(record.quaternion);
+        }
+
+        if (Array.isArray(record.scale)) {
+            root.scale.fromArray(record.scale);
+        }
+
+        if (record.instanceId) {
+            root.userData.instanceId = record.instanceId;
+        }
+
+        this.markers.attach(root, record.markers ?? []);
 
         this.root.add(root);
         this.instances.push(root);
@@ -1007,352 +1281,763 @@ export class EditorSelection {
         return root;
     }
 
-    setSelection(root) {
-        this.selection.set(root);
+`
+        );
+
+        this.patch(
+            'scene.js',
+            '    remove(root) {\n',
+            '    remove(root) {\n' +
+            '        if (root.userData.isMuseumArtwork) {\n' +
+            '            this.artworks.removeRoot(root);\n' +
+            '            return;\n' +
+            '        }\n\n'
+        );
+
+        this.patch(
+            'scene.js',
+            '        this.filters.restore(root);',
+            '        this.markers.detach(root);\n' +
+            '        this.filters.restore(root);'
+        );
+
+        this.patch(
+            'scene.js',
+            '        for (const root of [...this.instances]) {\n' +
+            '            this.remove(root);\n' +
+            '        }\n',
+            '        for (const root of [...this.instances]) {\n' +
+            '            this.remove(root);\n' +
+            '        }\n\n' +
+            '        this.markers.reset();\n'
+        );
+
+        this.patch(
+            'scene.js',
+            '        this.selection.render();',
+            '        this.selection.render();\n' +
+            '        this.markers.update();'
+        );
     }
 
-    remove(root) {
-        if (!this.instances.includes(root)) return;
+    static updateFilters() {
+        this.replaceSection(
+            'filters.js',
+            '    constructor(editor) {',
+            '    getCategory(root) {',
+            String.raw`
+    constructor(editor) {
+        this.editor = editor;
+        this.disabled = new Set();
+        this.originals = new Map();
 
-        if (this.selected === root) {
-            this.setSelection(null);
+        this.markerVisibility = {
+            template: true,
+            info: true
+        };
+
+        this.artworksVisible = true;
+
+        this.container = document.getElementById('category-filters');
+
+        for (const category of editor.assets.categories.keys()) {
+            this.addToggle(category, enabled => {
+                this.setCategory(category, enabled);
+            });
         }
 
-        this.filters.restore(root);
-
-        root.removeFromParent();
-
-        this.instances.splice(this.instances.indexOf(root), 1);
-
-        root.traverse(node => {
-            node.shadow?.dispose();
-            node.geometry?.dispose();
-
-            for (const material of [].concat(node.material || [])) {
-                material.dispose();
-            }
+        this.addToggle('Templates', enabled => {
+            this.markerVisibility.template = enabled;
         });
 
-        this.selection.hover(null);
-        this.changed();
+        this.addToggle('Info', enabled => {
+            this.markerVisibility.info = enabled;
+        });
+
+        this.addToggle('Artworks', enabled => {
+            this.artworksVisible = enabled;
+            this.editor.artworks.setVisible(enabled);
+        });
     }
 
-    removeSelection() {
-        if (this.selected) {
-            this.remove(this.selected);
-        }
-    }
+    addToggle(name, onChange) {
+        const button = document.createElement('button');
 
-    clear() {
-        this.setSelection(null);
+        button.type = 'button';
+        button.textContent = name;
+        button.className = 'active';
+        button.setAttribute('aria-pressed', 'true');
 
-        for (const root of [...this.instances]) {
-            this.remove(root);
-        }
+        let enabled = true;
+
+        button.addEventListener('click', () => {
+            enabled = !enabled;
+
+            button.classList.toggle('active', enabled);
+            button.setAttribute('aria-pressed', String(enabled));
+
+            onChange(enabled);
+        });
+
+        this.container.append(button);
     }
 
 `
         );
 
-        scene = scene.replace(
-            'const ghost = this.assets.instantiate(id);',
-            'const ghost = this.assets.instantiate(id);\n' +
-            '        ghost.rotation.y = this.placementRotation;'
+        this.patch(
+            'filters.js',
+            "return root.userData.assetId.split('.')[0];",
+            "return root.userData.assetId?.replace(/\\.\\d+$/, '') ?? null;"
         );
 
-        scene = scene.replaceAll(
-            'this.hoverOutline.selectedObjects = [];',
-            'this.selection.hover(null);'
+        this.patch(
+            'filters.js',
+            '    isSelectable(root) {\n',
+            '    isSelectable(root) {\n' +
+            '        if (root.userData.isMuseumArtwork) {\n' +
+            '            return root.visible && this.artworksVisible;\n' +
+            '        }\n\n'
         );
-
-        scene = scene.replace(
-            'if (point) this.add(id, point);',
-            'if (point) this.add(id, point, this.placementRotation);'
-        );
-
-        scene = scene.replace(
-            'this.composer.render();',
-            'this.selection.render();'
-        );
-
-        this.stage('scene.js', scene);
     }
 
-    static createApp() {
-        this.stage('app.js', String.raw`
-import { Assets } from './assets.js';
-import { MuseumScene } from './scene.js';
-import { MuseumIO } from './io.js';
-import { EditorLibrary } from './library.js';
+    static updateSelection() {
+        this.patch(
+            'selection.js',
+            'this.dragging = false;',
+            'this.dragging = false;\n' +
+            '        this.dragScale = null;'
+        );
 
-export class MuseumApp {
-    constructor() {
-        this.assets = new Assets();
-        this.editor = null;
-        this.io = null;
-        this.library = null;
-        this.busy = false;
+        this.patch(
+            'selection.js',
+            'this.dragging = event.value;',
+            'this.dragging = event.value;\n\n' +
+            '            this.dragScale = event.value && this.object\n' +
+            '                ? this.object.scale.clone()\n' +
+            '                : null;'
+        );
 
-        this.status = document.getElementById('status');
-        this.fileInput = document.getElementById('file-input');
+        this.replaceSection(
+            'selection.js',
+            "        this.gizmo.addEventListener('objectChange'",
+            "        document.getElementById('rotate-cw')",
+            String.raw`
+        this.gizmo.addEventListener('objectChange', () => {
+            if (!this.object) return;
+
+            if (this.object.userData.isMuseumArtwork) {
+                if (this.gizmo.mode === 'scale') {
+                    this.enforceUniformScale();
+                }
+            } else {
+                this.object.position.x = Math.round(this.object.position.x);
+                this.object.position.y = 0;
+                this.object.position.z = Math.round(this.object.position.z);
+            }
+
+            editor.changed();
+        });
+
+        for (const mode of ['translate', 'rotate', 'scale']) {
+            document.getElementById('gizmo-' + mode).addEventListener(
+                'click',
+                () => this.setMode(mode)
+            );
+        }
+
+`
+        );
+
+        this.patch(
+            'selection.js',
+            '        if (this.object) {\n' +
+            '            this.gizmo.attach(this.object);\n' +
+            '        }',
+            String.raw`
+        const artwork = Boolean(this.object?.userData.isMuseumArtwork);
+
+        this.gizmo.setMode('translate');
+        this.gizmo.setSpace(artwork ? 'local' : 'world');
+        this.gizmo.showX = true;
+        this.gizmo.showY = artwork;
+        this.gizmo.showZ = true;
+
+        if (this.object) {
+            this.gizmo.attach(this.object);
+        }
+
+        this.updateButtons();
+`
+        );
+
+        this.patch(
+            'selection.js',
+            '    updateLights() {',
+            String.raw`
+    setMode(mode) {
+        if (!this.object?.userData.isMuseumArtwork || this.dragging) return;
+
+        this.gizmo.setMode(mode);
+        this.gizmo.setSpace('local');
+
+        this.updateButtons();
     }
 
-    async start() {
-        try {
-            this.setStatus('Loading assets...');
+    enforceUniformScale() {
+        if (!this.object || !this.dragScale) return;
 
-            await this.assets.load();
+        const scale = this.object.scale;
+        const original = this.dragScale;
+        const axis = this.gizmo.axis;
 
-            this.editor = new MuseumScene(
-                document.getElementById('scene'),
-                this.assets
+        let component;
+
+        if (['X', 'Y', 'Z'].includes(axis)) {
+            component = axis.toLowerCase();
+        } else {
+            component = ['x', 'y', 'z'].reduce((a, b) => {
+                const deltaA = Math.abs(scale[a] / original[a] - 1);
+                const deltaB = Math.abs(scale[b] / original[b] - 1);
+
+                return deltaA >= deltaB ? a : b;
+            });
+        }
+
+        const factor = scale[component] / original[component];
+        const value = Math.max(0.001, original.x * factor);
+
+        scale.setScalar(value);
+    }
+
+    updateButtons() {
+        const artwork = Boolean(this.object?.userData.isMuseumArtwork);
+
+        document.getElementById('rotate-ccw').hidden = artwork;
+        document.getElementById('rotate-cw').hidden = artwork;
+
+        for (const mode of ['translate', 'rotate', 'scale']) {
+            const button = document.getElementById('gizmo-' + mode);
+
+            button.hidden = !artwork;
+            button.classList.toggle('active', this.gizmo.mode === mode);
+        }
+    }
+
+    updateLights() {
+`
+        );
+
+        this.patch(
+            'selection.js',
+            'if (!this.object || this.dragging) return;',
+            'if (!this.object || this.dragging || this.object.userData.isMuseumArtwork) return;'
+        );
+
+        // Preserve the stable toolbar anchor even when the previous fix
+        // has not yet been applied locally.
+        const selection = this.read('selection.js');
+
+        if (selection.includes('const bounds = new THREE.Box3();')) {
+            this.replaceSection(
+                'selection.js',
+                '        const bounds = new THREE.Box3();',
+                '        point.project(this.editor.camera);',
+                '        const point = this.object.getWorldPosition(new THREE.Vector3());\n\n'
+            );
+        }
+    }
+
+    static updateGeometry() {
+        this.replaceSection(
+            'geometry.js',
+            '            const indicesByMaterial = new Map();',
+            '                if (!indices.length) continue;',
+            String.raw`
+            const indicesByMaterial = new Map();
+
+            for (const range of ranges) {
+                const sourceMaterial = materials[range.materialIndex];
+
+                if (!sourceMaterial) continue;
+
+                const start = Math.max(
+                    range.start,
+                    local.drawRange.start
+                );
+
+                const end = Math.min(
+                    range.start + range.count,
+                    local.drawRange.start + local.drawRange.count,
+                    count
+                );
+
+                for (let i = start; i + 2 < end; i += 3) {
+                    const marker = this.editor.markers.at(node, i);
+
+                    if (!sourceMaterial.visible && !marker) continue;
+
+                    const key = marker || sourceMaterial;
+
+                    if (!indicesByMaterial.has(key)) {
+                        indicesByMaterial.set(key, {
+                            sourceMaterial,
+                            marker,
+                            indices: []
+                        });
+                    }
+
+                    const indices = indicesByMaterial.get(key).indices;
+
+                    const a = index ? index.getX(i) : i;
+                    const b = index ? index.getX(i + 1) : i + 1;
+                    const c = index ? index.getX(i + 2) : i + 2;
+
+                    if (mirrored) {
+                        indices.push(a, c, b);
+                    } else {
+                        indices.push(a, b, c);
+                    }
+                }
+            }
+
+            for (const { sourceMaterial, marker, indices } of indicesByMaterial.values()) {
+`
+        );
+
+        this.patch(
+            'geometry.js',
+            'const geometry = new THREE.BufferGeometry();',
+            'let geometry = new THREE.BufferGeometry();'
+        );
+
+        this.patch(
+            'geometry.js',
+            "                if (!geometry.hasAttribute('normal')) {",
+            String.raw`
+                if (marker) {
+                    const compact = geometry.toNonIndexed();
+
+                    geometry.dispose();
+                    geometry = compact;
+                }
+
+                if (!geometry.hasAttribute('normal')) {
+`
+        );
+
+        this.patch(
+            'geometry.js',
+            '                    name: \`${node.name}-${parts.length}\`,',
+            '                    name: `${node.name}-${parts.length}`,\n' +
+            '                    markerKey: marker?.key ?? null,'
+        );
+    }
+
+    static updateOutput() {
+        this.patch(
+            'output.js',
+            "import * as THREE from 'three';",
+            "import * as THREE from 'three';\n" +
+            "import { TemplateAtlas } from './template-atlas.js';"
+        );
+
+        this.patch(
+            'output.js',
+            '    createInstancedMesh(part, entries, page, cache) {',
+            String.raw`
+    createMarkerMesh(part, entry, placement, cache, atlas) {
+        const marker = this.geometry.editor.markers.get(
+            entry.instance,
+            part.markerKey
+        );
+
+        if (!marker) {
+            throw new Error('Missing marker: ' + part.markerKey);
+        }
+
+        const mesh = this.createRegularMesh(part, entry, placement);
+
+        mesh.userData.museumMarker =
+            this.geometry.editor.markers.serializeMarker(marker, atlas);
+
+        mesh.name = marker.name;
+
+        if (marker.type === 'template') {
+            const rectangle = atlas.get(marker.id);
+
+            if (!rectangle) {
+                throw new Error('Missing template placement: ' + marker.name);
+            }
+
+            mesh.geometry = TemplateAtlas.transformGeometry(
+                part.geometry,
+                rectangle
             );
 
-            this.io = new MuseumIO(
-                this.editor,
-                this.assets,
-                message => this.setStatus(message)
+            cache.geometries.add(mesh.geometry);
+        }
+
+        return mesh;
+    }
+
+    createInstancedMesh(part, entries, page, cache) {
+`
+        );
+
+        this.patch(
+            'output.js',
+            'buildOutput(cache, placements, manifest)',
+            'buildOutput(cache, placements, manifest, atlas)'
+        );
+
+        this.patch(
+            'output.js',
+            '                    if (!this.geometry.canInstance(part.material, entry.matrix)) {',
+            String.raw`
+                    if (part.markerKey) {
+                        output.add(
+                            this.createMarkerMesh(
+                                part,
+                                entry,
+                                placement,
+                                cache,
+                                atlas
+                            )
+                        );
+
+                        regularCount++;
+
+                        continue;
+                    }
+
+                    if (!this.geometry.canInstance(part.material, entry.matrix)) {
+`
+        );
+    }
+
+    static updateIO() {
+        this.patch(
+            'io.js',
+            "import { MuseumOutput } from './output.js';",
+            "import { MuseumOutput } from './output.js';\n" +
+            "import { TemplateAtlas } from './template-atlas.js';"
+        );
+
+        this.patch(
+            'io.js',
+            '    manifest() {',
+            '    manifest(atlas) {'
+        );
+
+        this.patch(
+            'io.js',
+            '            version: 3,',
+            String.raw`
+            version: 4,
+
+            templateAtlas: {
+                filename: 'template.svg',
+                size: TemplateAtlas.SIZE,
+                texCoord: 0,
+                origin: 'top-left'
+            },
+`
+        );
+
+        this.patch(
+            'io.js',
+            '                scale: instance.scale.toArray()',
+            '                scale: instance.scale.toArray(),\n' +
+            '                markers: this.editor.markers.serialize(instance, atlas)'
+        );
+
+        this.replaceSection(
+            'io.js',
+            '        this.editor.clear();',
+            '        this.editor.setSelection(null);',
+            String.raw`
+        this.editor.clear();
+        this.editor.markers.reserve(valid);
+
+        for (const entry of valid) {
+            this.editor.add(
+                entry.assetId,
+                new THREE.Vector3().fromArray(
+                    entry.position || [0, 0, 0]
+                ),
+                0,
+                entry
             );
-
-            this.library = new EditorLibrary(this.editor, this.assets);
-
-            this.bindUI();
-            this.setStatus('');
-        } catch (error) {
-            this.setStatus('Error: ' + error.message);
-            console.error(error);
-        }
-    }
-
-    setStatus(message) {
-        this.status.textContent = message;
-    }
-
-    bindUI() {
-        document.getElementById('import-glb').addEventListener('click', () => {
-            this.fileInput.click();
-        });
-
-        this.fileInput.addEventListener('change', async () => {
-            const file = this.fileInput.files?.[0];
-
-            if (file) {
-                await this.runOperation(() => this.io.importGLB(file));
-            }
-
-            this.fileInput.value = '';
-        });
-
-        document.getElementById('export-glb').addEventListener('click', () => {
-            this.runOperation(() => this.io.exportGLB());
-        });
-
-        document.getElementById('export-png').addEventListener('click', () => {
-            this.runOperation(() => this.io.exportPNG());
-        });
-
-        document.getElementById('clear').addEventListener('click', () => {
-            this.editor.clear();
-            this.setStatus('Scene cleared');
-        });
-
-        window.addEventListener('keydown', event => {
-            if (this.busy || event.repeat) return;
-
-            if (
-                event.target instanceof HTMLInputElement ||
-                event.target instanceof HTMLTextAreaElement ||
-                event.target?.isContentEditable
-            ) {
-                return;
-            }
-
-            if (
-                (event.key === 'Delete' || event.key === 'Backspace') &&
-                this.editor.selected
-            ) {
-                event.preventDefault();
-                this.editor.removeSelection();
-            }
-        });
-    }
-
-    async runOperation(operation) {
-        if (this.busy) return;
-
-        this.busy = true;
-
-        const root = document.getElementById('editor');
-        const buttons = document.querySelectorAll('#toolbar button');
-
-        this.editor.stopPlacement();
-        this.editor.pointerDown = null;
-
-        root.classList.add('busy');
-
-        for (const button of buttons) {
-            button.disabled = true;
         }
 
-        try {
-            await operation();
-        } catch (error) {
-            this.setStatus('Error: ' + error.message);
-            console.error(error);
-        } finally {
-            root.classList.remove('busy');
+        this.editor.markers.reservedNames.clear();
 
-            for (const button of buttons) {
-                button.disabled = false;
-            }
+`
+        );
 
-            this.busy = false;
+        this.patch(
+            'io.js',
+            '            cache.output = this.output.buildOutput(',
+            '            const atlas = TemplateAtlas.layout(\n' +
+            "                this.editor.markers.list('template')\n" +
+            '            );\n\n' +
+            '            cache.output = this.output.buildOutput('
+        );
+
+        this.patch(
+            'io.js',
+            '                this.manifest()\n',
+            '                this.manifest(atlas),\n' +
+            '                atlas\n'
+        );
+
+        this.replaceSection(
+            'io.js',
+            '    async exportPNG() {',
+            '    download(blob, filename) {',
+            String.raw`
+    exportTemplate() {
+        const markers = this.editor.markers.list('template');
+
+        if (!markers.length) {
+            throw new Error('No templates in the scene');
         }
-    }
-}
 
-new MuseumApp().start();
-`);
-    }
+        const atlas = TemplateAtlas.layout(markers);
 
-    static refactorHTML() {
-        let html = this.read('index.html');
-
-        const rotationLeft = '<svg viewBox="0 0 640 640" aria-hidden="true"><path d="M88 256L232 256C241.7 256 250.5 250.2 254.2 241.2C257.9 232.2 255.9 221.9 249 215L202.3 168.3C277.6 109.7 386.6 115 455.8 184.2C530.8 259.2 530.8 380.7 455.8 455.7C380.8 530.7 259.3 530.7 184.3 455.7C174.1 445.5 165.3 434.4 157.9 422.7C148.4 407.8 128.6 403.4 113.7 412.9C98.8 422.4 94.4 442.2 103.9 457.1C113.7 472.7 125.4 487.5 139 501C239 601 401 601 501 501C601 401 601 239 501 139C406.8 44.7 257.3 39.3 156.7 122.8L105 71C98.1 64.2 87.8 62.1 78.8 65.8C69.8 69.5 64 78.3 64 88L64 232C64 245.3 74.7 256 88 256z"/></svg>';
-
-        const rotationRight = '<svg viewBox="0 0 640 640" aria-hidden="true"><path d="M552 256L408 256C398.3 256 389.5 250.2 385.8 241.2C382.1 232.2 384.1 221.9 391 215L437.7 168.3C362.4 109.7 253.4 115 184.2 184.2C109.2 259.2 109.2 380.7 184.2 455.7C259.2 530.7 380.7 530.7 455.7 455.7C465.9 445.5 474.7 434.4 482.1 422.7C491.6 407.8 511.4 403.4 526.3 412.9C541.2 422.4 545.6 442.2 536.1 457.1C526.3 472.7 514.6 487.5 501 501C401 601 239 601 139 501C39 401 39 239 139 139C233.2 44.7 382.7 39.4 483.3 122.8L535 71C541.9 64.1 552.2 62.1 561.2 65.8C570.2 69.5 576 78.3 576 88L576 232C576 245.3 565.3 256 552 256z"/></svg>';
-
-        const remove = '<svg viewBox="0 0 640 640" aria-hidden="true"><path d="M232.7 69.9L224 96L128 96C110.3 96 96 110.3 96 128C96 145.7 110.3 160 128 160L512 160C529.7 160 544 145.7 544 128C544 110.3 529.7 96 512 96L416 96L407.3 69.9C402.9 56.8 390.7 48 376.9 48L263.1 48C249.3 48 237.1 56.8 232.7 69.9zM512 208L128 208L149.1 531.1C150.7 556.4 171.7 576 197 576L443 576C468.3 576 489.3 556.4 490.9 531.1L512 208z"/></svg>';
-
-        const selection = this.section(
-            html,
-            '        <aside id="selection-panel"',
-            '        <section id="library"'
+        this.download(
+            TemplateAtlas.svg(atlas),
+            'template.svg'
         );
 
-        html = this.replace(
-            html,
-            selection,
-            '        <aside id="selection-panel" class="panel" hidden>\n' +
-            '            <button id="rotate-ccw" class="icon-button" type="button" aria-label="Rotate left">' + rotationLeft + '</button>\n' +
-            '            <button id="rotate-cw" class="icon-button" type="button" aria-label="Rotate right">' + rotationRight + '</button>\n' +
-            '            <button id="delete-selection" class="icon-button danger" type="button" aria-label="Remove">' + remove + '</button>\n' +
-            '        </aside>\n\n' +
-            '        <aside id="category-filters" class="panel"></aside>\n\n'
-        );
-
-        html = this.replace(
-            html,
-            '<nav id="categories" aria-label="Asset categories"></nav>',
-            '<div id="library-header">\n' +
-            '                <nav id="categories" aria-label="Asset categories"></nav>\n' +
-            '                <div id="library-actions">\n' +
-            '                    <button id="library-left" class="icon-button" type="button" aria-label="Rotate library left">' + rotationLeft + '</button>\n' +
-            '                    <button id="library-right" class="icon-button" type="button" aria-label="Rotate library right">' + rotationRight + '</button>\n' +
-            '                </div>\n' +
-            '            </div>'
-        );
-
-        this.stage('index.html', html);
+        this.report(markers.length + ' templates exported');
     }
 
-    static refactorCSS() {
-        let css = this.read('style.css');
+`
+        );
+    }
 
-        css = this.replace(
-            css,
-            this.section(css, '#selection-panel {', '#library {'),
-            ''
+    static updateApp() {
+        this.patch(
+            'app.js',
+            "document.getElementById('export-png')",
+            "document.getElementById('export-template')"
         );
 
-        css = css.replace(
-            /    #selection-panel \{\n        top: 124px;\n    \}\n/,
-            ''
+        this.patch(
+            'app.js',
+            'this.io.exportPNG()',
+            'this.io.exportTemplate()'
         );
 
-        css += String.raw`
+        this.patch(
+            'app.js',
+            'if (this.busy || event.repeat) return;',
+            'if (this.busy || event.repeat || this.editor.markerDialog.dialog.open) return;'
+        );
+    }
 
-.icon-button {
-    width: 34px;
-    height: 34px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 7px;
-}
+    static updateHTML() {
+        this.patch(
+            'index.html',
+            '<button id="export-png" type="button">Export PNG</button>',
+            '<button id="export-template" type="button">Export Template</button>'
+        );
 
-.icon-button svg {
-    display: block;
-    width: 18px;
-    height: 18px;
-    fill: currentColor;
+        this.patch(
+            'index.html',
+            '        <header id="toolbar"',
+            '        <div id="marker-layer"></div>\n\n' +
+            '        <header id="toolbar"'
+        );
+
+        const translate = '<svg viewBox="0 0 640 640" aria-hidden="true"><path d="M342.6 73.4C330.1 60.9 309.8 60.9 297.3 73.4L233.3 137.4C220.8 149.9 220.8 170.2 233.3 182.7C245.8 195.2 266.1 195.2 278.6 182.7L288 173.3L288 288L173.3 288L182.7 278.6C195.2 266.1 195.2 245.8 182.7 233.3C170.2 220.8 149.9 220.8 137.4 233.3L73.4 297.3C60.9 309.8 60.9 330.1 73.4 342.6L137.4 406.6C149.9 419.1 170.2 419.1 182.7 406.6C195.2 394.1 195.2 373.8 182.7 361.3L173.3 352L288 352L288 466.6L278.6 457.2C266.1 444.7 245.8 444.7 233.3 457.2C220.8 469.7 220.8 490 233.3 502.5L297.3 566.5C309.8 579 330.1 579 342.6 566.5L406.6 502.5C419.1 490 419.1 469.7 406.6 457.2C394.1 444.7 373.8 444.7 361.3 457.2L352 466.6L352 352L466.6 352L457.2 361.3C444.7 373.8 444.7 394.1 457.2 406.6C469.7 419.1 490 419.1 502.5 406.6L566.5 342.6C579 330.1 579 309.8 566.5 297.3L502.5 233.3C490 220.8 469.7 220.8 457.2 233.3C444.7 245.8 444.7 266.1 457.2 278.6L466.6 288L352 288L352 173.3L361.3 182.7C373.8 195.2 394.1 195.2 406.6 182.7C419.1 170.2 419.1 149.9 406.6 137.4L342.6 73.4z"/></svg>';
+
+        const rotate = '<svg viewBox="0 0 640 640" aria-hidden="true"><path d="M544.1 256L552 256C565.3 256 576 245.3 576 232L576 88C576 78.7 570.2 69.5 561.2 65.8C552.2 62.1 541.9 64.2 535 71L483.3 122.8C439 86.1 382 64 320 64C191 64 84.3 159.4 66.6 283.5C64.1 301 76.2 317.2 93.7 319.7C111.2 322.2 127.4 310 129.9 292.6C143.2 199.5 223.3 128 320 128C364.4 128 405.2 143 437.7 168.3L391 215C384.1 221.9 382.1 232.2 385.8 241.2C389.5 250.2 398.3 256 408 256L544.1 256zM573.5 356.5C576 339 563.8 322.8 546.4 320.3C529 317.8 512.7 330 510.2 347.4C496.9 440.4 416.8 511.9 320.1 511.9C275.7 511.9 234.9 496.9 202.4 471.6L249 425C255.9 418.1 257.9 407.8 254.2 398.8C250.5 389.8 241.7 384 232 384L88 384C74.7 384 64 394.7 64 408L64 552C64 561.7 69.8 570.5 78.8 574.2C87.8 577.9 98.1 575.8 105 569L156.8 517.2C201 553.9 258 576 320 576C449 576 555.7 480.6 573.4 356.5z"/></svg>';
+
+        const scale = '<svg viewBox="0 0 640 640" aria-hidden="true"><path d="M408 64L552 64C565.3 64 576 74.7 576 88L576 232C576 241.7 570.2 250.5 561.2 254.2C552.2 257.9 541.9 255.9 535 249L496 210L409 297C399.6 306.4 384.4 306.4 375.1 297L343.1 265C333.7 255.6 333.7 240.4 343.1 231.1L430.1 144.1L391.1 105.1C384.2 98.2 382.2 87.9 385.9 78.9C389.6 69.9 398.3 64 408 64zM232 576L88 576C74.7 576 64 565.3 64 552L64 408C64 398.3 69.8 389.5 78.8 385.8C87.8 382.1 98.1 384.2 105 391L144 430L231 343C240.4 333.6 255.6 333.6 264.9 343L296.9 375C306.3 384.4 306.3 399.6 296.9 408.9L209.9 495.9L248.9 534.9C255.8 541.8 257.8 552.1 254.1 561.1C250.4 570.1 241.7 576 232 576z"/></svg>';
+
+        const buttons = [
+            ['translate', 'Move artwork', translate],
+            ['rotate', 'Rotate artwork', rotate],
+            ['scale', 'Scale artwork', scale]
+        ].map(([mode, label, icon]) =>
+            '            <button id="gizmo-' + mode +
+            '" class="icon-button" type="button" aria-label="' +
+            label + '" hidden>' + icon + '</button>'
+        ).join('\n');
+
+        this.patch(
+            'index.html',
+            '            <button id="delete-selection"',
+            buttons + '\n' +
+            '            <button id="delete-selection"'
+        );
+
+        this.patch(
+            'index.html',
+            '    </main>',
+            String.raw`
+        <dialog id="marker-dialog">
+            <form id="marker-form">
+                <strong id="marker-title">Edit marker</strong>
+
+                <label for="marker-name">Name</label>
+                <input id="marker-name" type="text" required autocomplete="off">
+
+                <div id="marker-info-fields" hidden>
+                    <label for="marker-description">Description</label>
+                    <textarea id="marker-description" rows="6"></textarea>
+
+                    <label>Artwork</label>
+
+                    <output id="artwork-filename">No artwork</output>
+
+                    <div class="dialog-actions">
+                        <button id="load-artwork" type="button">Load GLB</button>
+                        <button id="remove-artwork" type="button" class="danger" hidden>Remove</button>
+                    </div>
+
+                    <input id="artwork-file" type="file" accept=".glb,model/gltf-binary" hidden>
+                </div>
+
+                <output id="marker-error" aria-live="polite"></output>
+
+                <div class="dialog-actions dialog-footer">
+                    <button id="cancel-marker" type="button">Cancel</button>
+                    <button type="submit" class="active">Save</button>
+                </div>
+            </form>
+        </dialog>
+    </main>`
+        );
+    }
+
+    static updateCSS() {
+        this.stage('style.css', this.read('style.css') + String.raw`
+
+#selection-panel,
+#category-filters {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
     pointer-events: none;
 }
 
-#selection-panel {
-    display: flex;
-    gap: 4px;
-    padding: 4px;
-    width: max-content;
-    border-radius: 9px;
-    transform: translate(-50%, -100%);
-    z-index: 4;
+#selection-panel button,
+#category-filters button {
+    pointer-events: auto;
 }
 
-#selection-panel[hidden] {
+#selection-panel button[hidden],
+#marker-layer [hidden],
+#marker-dialog [hidden] {
+    display: none !important;
+}
+
+#marker-layer {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    overflow: hidden;
+}
+
+.marker-label {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    padding: 2px 4px;
+    color: #a64e0c;
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.2;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    text-shadow: 0 1px 2px #fff;
+    pointer-events: auto;
+}
+
+.marker-label:hover {
+    background: rgb(255 255 255 / 90%);
+}
+
+#marker-dialog {
+    width: min(420px, calc(100vw - 32px));
+    padding: 20px;
+    color: inherit;
+    border: 1px solid #d4dbe2;
+    border-radius: 14px;
+    background: #fff;
+    box-shadow: 0 8px 40px rgb(22 31 42 / 20%);
+}
+
+#marker-dialog::backdrop {
+    background: rgb(20 30 40 / 25%);
+}
+
+#marker-form,
+#marker-info-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+}
+
+#marker-title {
+    margin-bottom: 6px;
+    font-size: 16px;
+}
+
+#marker-dialog input[type="text"],
+#marker-dialog textarea {
+    width: 100%;
+    padding: 9px;
+    font: inherit;
+    color: inherit;
+    border: 1px solid #d4dbe2;
+    border-radius: 8px;
+    background: #fafbfd;
+}
+
+#marker-dialog textarea {
+    resize: vertical;
+    min-height: 90px;
+}
+
+.dialog-actions {
+    display: flex;
+    gap: 7px;
+}
+
+.dialog-footer {
+    justify-content: flex-end;
+    margin-top: 6px;
+}
+
+#artwork-filename {
+    overflow-wrap: anywhere;
+    color: #657381;
+    font-size: 12px;
+}
+
+#marker-error {
+    color: #a33c43;
+}
+
+#marker-error:empty {
     display: none;
 }
 
-#library-header {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-}
-
-#categories {
-    flex: 1;
-    min-width: 0;
-}
-
-#library-actions {
-    display: flex;
-    gap: 4px;
-    flex-shrink: 0;
-}
-
-#category-filters {
-    right: 16px;
-    bottom: 236px;
-    display: flex;
-    justify-content: flex-end;
-    flex-wrap: wrap;
-    max-width: calc(100vw - 32px);
-    gap: 4px;
-    padding: 5px;
-    border-radius: 9px;
-}
-
-#category-filters button {
-    font-size: 11px;
-    padding: 5px 8px;
-    border-radius: 6px;
-}
-
-#editor.busy #scene,
-#editor.busy #library,
-#editor.busy #category-filters,
-#editor.busy #selection-panel {
+#editor.busy #marker-layer button,
+#editor.busy #selection-panel button,
+#editor.busy #category-filters button {
     pointer-events: none;
 }
-
-@media (max-width: 650px) {
-    #category-filters {
-        bottom: 212px;
-    }
-}
-`;
-
-        this.stage('style.css', css);
+`);
     }
 
     static validate() {
@@ -1375,42 +2060,45 @@ new MuseumApp().start();
     }
 
     static run() {
-        for (const name of [
-            'library.js',
-            'selection.js',
-            'filters.js',
-            'geometry.js',
-            'output.js',
-            'exporter.js',
-            'lightmap-allocator.js',
-            'grayscale-png.js'
-        ]) {
-            if (existsSync(this.directory + name)) {
-                throw new Error('Destination already exists: ' + name);
+        const newFiles = [
+            'marker-geometry.js',
+            'markers.js',
+            'marker-dialog.js',
+            'artworks.js',
+            'template-atlas.js'
+        ];
+
+        for (const file of newFiles) {
+            if (existsSync(this.directory + file)) {
+                throw new Error('Destination already exists: ' + file);
             }
         }
 
-        this.refactorGlass();
-        this.refactorLightmap();
-        this.refactorIO();
-        this.refactorBaking();
-        this.refactorLibrary();
-        this.createFilters();
-        this.createSelection();
-        this.refactorScene();
-        this.createApp();
-        this.refactorHTML();
-        this.refactorCSS();
+        this.createMarkerGeometry();
+        this.createMarkers();
+        this.createMarkerDialog();
+        this.createArtworks();
+        this.createTemplateAtlas();
+
+        this.updateAssets();
+        this.updateScene();
+        this.updateFilters();
+        this.updateSelection();
+        this.updateGeometry();
+        this.updateOutput();
+        this.updateIO();
+        this.updateApp();
+        this.updateHTML();
+        this.updateCSS();
 
         this.validate();
 
         for (const [name, content] of this.files) {
             writeFileSync(this.directory + name, content, 'utf8');
-
             console.info('[Updated] editor/' + name);
         }
 
-        console.info('[Migration] Editor refactored successfully');
+        console.info('[Migration] Editor successfully updated');
     }
 }
 

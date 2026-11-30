@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { configureGlassMaterial } from './glass.js';
 
 export class Assets {
-    static URL = './all.glb';
+    static URL = new URL('./assets/all.glb', import.meta.url).href;
     static NAME_PATTERN = /^(.*?)\.(\d+)(?:_\d+)?$/;
     static LIGHT_COLOR = 0xffd36b;
     static SPOT_INTENSITY = 35;

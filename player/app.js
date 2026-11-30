@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
-import { MuseumLoader } from './loader.js';
+import { MuseumLoader } from './js/loader.min.js';
+import { MuseumVisibility } from './js/visibility.min.js';
 
 export class MuseumPlayer {
     static HEIGHT = 1.65;
@@ -49,10 +50,35 @@ export class MuseumPlayer {
         this.controls.minPolarAngle = 0.01;
         this.controls.maxPolarAngle = Math.PI - 0.01;
 
-        this.loader = new MuseumLoader(
-            this.canvas,
-            this.scene
+        this.renderer = new THREE.WebGLRenderer({
+            canvas: this.canvas,
+            antialias: true,
+            alpha: false,
+            powerPreference: 'high-performance'
+        });
+
+        this.renderer.setPixelRatio(
+            Math.min(
+                window.devicePixelRatio || 1,
+                MuseumVisibility.MAX_PIXEL_RATIO
+            )
         );
+
+        this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+        this.renderer.toneMapping = THREE.NoToneMapping;
+        this.renderer.shadowMap.enabled = false;
+
+        this.loader = new MuseumLoader(
+            this.renderer,
+            this.scene,
+            {
+                environmentUrl: './environment.hdr'
+            }
+        );
+
+        this.onResize = () => this.resize();
+
+        window.addEventListener('resize', this.onResize);
 
         this.keys = new Set();
         this.direction = new THREE.Vector2();
@@ -112,15 +138,119 @@ export class MuseumPlayer {
             this.status.textContent = 'Museum ready';
             this.startButton.disabled = false;
 
-            this.loader.start(
-                this.camera,
-                (delta) => this.update(delta)
-            );
+            this.startRendering();
         } catch (error) {
             this.status.textContent = `Error: ${error.message}`;
 
             console.error(error);
         }
+    }
+
+    resize() {
+        if (!this.camera) return;
+
+        const width = Math.max(this.canvas.clientWidth, 1);
+        const height = Math.max(this.canvas.clientHeight, 1);
+
+        this.camera.aspect = width / height;
+        this.camera.updateProjectionMatrix();
+
+        this.renderer.setSize(width, height, false);
+    }
+
+    startRendering() {
+        this.previousTime = null;
+
+        this.renderer.setPixelRatio(
+            Math.min(
+                window.devicePixelRatio || 1,
+                MuseumVisibility.MAX_PIXEL_RATIO
+            )
+        );
+
+        this.resize();
+
+        let trackedModel = null;
+        let visibility = null;
+
+        let frameCount = 0;
+        let lastReportTime = null;
+
+        this.renderer.setAnimationLoop((time) => {
+            const delta = this.previousTime === null
+                ? 0
+                : Math.min(
+                    (time - this.previousTime) / 1000,
+                    0.05
+                );
+
+            this.previousTime = time;
+
+            this.update(delta);
+
+            if (trackedModel !== this.loader.model) {
+                trackedModel = this.loader.model;
+
+                visibility = trackedModel
+                    ? new MuseumVisibility(trackedModel)
+                    : null;
+            }
+
+            visibility?.update(
+                this.camera,
+                this.renderer
+            );
+
+            this.renderer.render(
+                this.scene,
+                this.camera
+            );
+
+            if (MuseumVisibility.DEBUG) {
+                lastReportTime ??= time;
+
+                frameCount++;
+
+                const elapsed = time - lastReportTime;
+
+                if (elapsed >= 1000) {
+                    const info = this.renderer.info;
+
+                    console.info('[Museum] Performance', {
+                        fps: Math.round(
+                            frameCount * 1000 / elapsed
+                        ),
+
+                        frameTimeMS: Number(
+                            (elapsed / frameCount).toFixed(2)
+                        ),
+
+                        drawCalls: info.render.calls,
+                        triangles: info.render.triangles,
+
+                        geometries: info.memory.geometries,
+                        textures: info.memory.textures,
+
+                        shaderPrograms: info.programs?.length ?? 0,
+
+                        pixelRatio: this.renderer.getPixelRatio(),
+
+                        resolution:
+                            `${this.canvas.width}x${this.canvas.height}`,
+
+                        ...visibility?.getStats()
+                    });
+
+                    frameCount = 0;
+                    lastReportTime = time;
+                }
+            }
+        });
+    }
+
+    stopRendering() {
+        this.renderer.setAnimationLoop(null);
+        this.previousTime = null;
     }
 
     resetPosition() {

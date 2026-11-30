@@ -2,11 +2,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { MuseumLightmaps } from './lightmap.js';
-import { MuseumVisibility } from './visibility.js';
 
 export class MuseumLoader {
-    static MAX_PIXEL_RATIO = 2;
-    static ENVIRONMENT_URL = new URL('./environment.hdr', import.meta.url).href;
+    static ENVIRONMENT_URL = new URL('../environment.hdr', import.meta.url).href;
 
     // Glass material
     static GLASS_COLOR = 0xffffff;
@@ -21,34 +19,22 @@ export class MuseumLoader {
     static BORDER_ROUGHNESS = 0.1;
     static BORDER_ENVIRONMENT_INTENSITY = 1.5;
 
-    constructor(canvas, scene) {
-        this.canvas = canvas;
+    constructor(renderer, scene, options = {}) {
+        this.renderer = renderer;
         this.scene = scene;
         this.model = null;
         this.environment = null;
-        this.camera = null;
-        this.previousTime = null;
+
+        this.environmentUrl =
+            options.environmentUrl ??
+            MuseumLoader.ENVIRONMENT_URL;
+
+        this.configureToneMapping =
+            options.configureToneMapping ?? true;
+
+        this.renderSettings = null;
 
         this.loader = new GLTFLoader();
-
-        this.renderer = new THREE.WebGLRenderer({
-            canvas,
-            antialias: true,
-            alpha: false,
-            powerPreference: 'high-performance'
-        });
-
-        this.renderer.setPixelRatio(
-            Math.min(window.devicePixelRatio || 1, MuseumLoader.MAX_PIXEL_RATIO)
-        );
-
-        this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-        this.renderer.toneMapping = THREE.NoToneMapping;
-        this.renderer.shadowMap.enabled = false;
-
-        this.onResize = () => this.resize();
-
-        window.addEventListener('resize', this.onResize);
     }
 
     async loadEnvironment() {
@@ -57,7 +43,7 @@ export class MuseumLoader {
         }
 
         this.environment = await new HDRLoader().loadAsync(
-            MuseumLoader.ENVIRONMENT_URL
+            this.environmentUrl
         );
 
         this.environment.mapping = THREE.EquirectangularReflectionMapping;
@@ -112,10 +98,23 @@ export class MuseumLoader {
             this.configureMaterial(material);
         }
 
+        this.renderSettings = {
+            toneMapping: this.renderer.toneMapping,
+            toneMappingExposure: this.renderer.toneMappingExposure
+        };
+
         await MuseumLightmaps.apply(
             gltf,
-            this.renderer
+            this.renderSettings
         );
+
+        if (this.configureToneMapping) {
+            this.renderer.toneMapping =
+                this.renderSettings.toneMapping;
+
+            this.renderer.toneMappingExposure =
+                this.renderSettings.toneMappingExposure;
+        }
 
         console.table(glassMaterials.map((material) => ({
             name: material.name,
@@ -306,114 +305,6 @@ export class MuseumLoader {
         }
 
         material.needsUpdate = true;
-    }
-
-    resize() {
-        if (!this.camera) return;
-
-        const width = Math.max(this.canvas.clientWidth, 1);
-        const height = Math.max(this.canvas.clientHeight, 1);
-
-        this.camera.aspect = width / height;
-        this.camera.updateProjectionMatrix();
-
-        this.renderer.setSize(width, height, false);
-    }
-
-    start(camera, update) {
-        this.camera = camera;
-        this.previousTime = null;
-
-        this.renderer.setPixelRatio(
-            Math.min(
-                window.devicePixelRatio || 1,
-                MuseumVisibility.MAX_PIXEL_RATIO
-            )
-        );
-
-        this.resize();
-
-        let trackedModel = null;
-        let visibility = null;
-
-        let frameCount = 0;
-        let lastReportTime = null;
-
-        this.renderer.setAnimationLoop((time) => {
-            const delta = this.previousTime === null
-                ? 0
-                : Math.min(
-                    (time - this.previousTime) / 1000,
-                    0.05
-                );
-
-            this.previousTime = time;
-
-            update?.(delta);
-
-            if (trackedModel !== this.model) {
-                trackedModel = this.model;
-
-                visibility = trackedModel
-                    ? new MuseumVisibility(trackedModel)
-                    : null;
-            }
-
-            visibility?.update(
-                this.camera,
-                this.renderer
-            );
-
-            this.renderer.render(
-                this.scene,
-                this.camera
-            );
-
-            if (MuseumVisibility.DEBUG) {
-                lastReportTime ??= time;
-
-                frameCount++;
-
-                const elapsed = time - lastReportTime;
-
-                if (elapsed >= 1000) {
-                    const info = this.renderer.info;
-
-                    console.info('[Museum] Performance', {
-                        fps: Math.round(
-                            frameCount * 1000 / elapsed
-                        ),
-
-                        frameTimeMS: Number(
-                            (elapsed / frameCount).toFixed(2)
-                        ),
-
-                        drawCalls: info.render.calls,
-                        triangles: info.render.triangles,
-
-                        geometries: info.memory.geometries,
-                        textures: info.memory.textures,
-
-                        shaderPrograms: info.programs?.length ?? 0,
-
-                        pixelRatio: this.renderer.getPixelRatio(),
-
-                        resolution:
-                            `${this.canvas.width}x${this.canvas.height}`,
-
-                        ...visibility?.getStats()
-                    });
-
-                    frameCount = 0;
-                    lastReportTime = time;
-                }
-            }
-        });
-    }
-
-    stop() {
-        this.renderer.setAnimationLoop(null);
-        this.previousTime = null;
     }
 
     static GLOW_ENABLED = true;
@@ -963,7 +854,7 @@ export class MuseumLoader {
             }
         });
 
-        this.scene.remove(this.model);
+        this.model.removeFromParent();
 
         for (const geometry of geometries) {
             geometry.dispose();
@@ -981,16 +872,13 @@ export class MuseumLoader {
     }
 
     dispose() {
-        this.stop();
         this.disposeModel();
-
-        window.removeEventListener('resize', this.onResize);
 
         if (this.environment) {
             this.environment.dispose();
             this.environment = null;
         }
 
-        this.renderer.dispose();
+        this.renderSettings = null;
     }
 }

@@ -4,9 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --open /editor/",
-    "build": "npm run build:editor && npm run build:player",
     "dev:player": "vite --host 0.0.0.0 --open /player/",
-    "build:editor": "vite build editor --base=./ --outDir ../dist/editor --emptyOutDir",
+    "build": "npm run build:player",
     "build:player": "esbuild player/src/loader.js player/src/visibility.js --bundle --minify --format=esm --platform=browser --target=es2022 --external:three \"--external:three/*\" --outdir=player/js --out-extension:.js=.min.js"
   },
   "dependencies": {

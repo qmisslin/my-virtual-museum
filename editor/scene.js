@@ -1,10 +1,6 @@
-
 import * as THREE from 'three';
-import { TransformControls } from 'three/addons/controls/TransformControls.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { OutlinePass } from 'three/addons/postprocessing/OutlinePass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { EditorSelection } from './selection.js';
+import { EditorFilters } from './filters.js';
 
 export class MuseumScene {
     static GRID_SIZE = 1;
@@ -30,7 +26,7 @@ export class MuseumScene {
         this.camera.position.set(17, 50, 17);
         this.camera.lookAt(this.target);
         this.instances = [];
-        this.selection = [];
+        this.placementRotation = 0;
         this.revision = 0;
         this.raycaster = new THREE.Raycaster();
         this.pointer = new THREE.Vector2();
@@ -38,14 +34,10 @@ export class MuseumScene {
         this.pointerDown = null;
         this.edgePointer = null;
         this.placement = null;
-        this.gizmoDragging = false;
-        this.lastGizmoPosition = new THREE.Vector3();
-        this.dragOrigin = new THREE.Vector3();
-        this.dragPositions = new Map();
         this.previousFrame = performance.now();
         this.initializeScene();
-        this.initializeGizmo();
-        this.initializeOutlines();
+        this.filters = new EditorFilters(this);
+        this.selection = new EditorSelection(this);
         this.attachEvents();
         this.resize();
         this.animate();
@@ -61,66 +53,19 @@ export class MuseumScene {
         const sun = new THREE.DirectionalLight(0xffffff, 2.2);
         sun.position.set(-15, 30, 20);
         this.root.add(sun);
-        this.gizmoPivot = new THREE.Object3D();
-        this.root.add(this.gizmoPivot);
     }
 
-    initializeGizmo() {
-        this.gizmo = new TransformControls(this.camera, this.canvas);
-        this.gizmo.setMode('translate');
-        this.gizmo.setSpace('world');
-        this.gizmo.setTranslationSnap(null);
-        this.gizmo.showY = false;
-        this.gizmo.setSize(0.85);
-        this.root.add(this.gizmo.getHelper());
-        this.gizmo.addEventListener('dragging-changed', (event) => {
-            this.gizmoDragging = event.value;
-            if (event.value) {
-                this.dragOrigin.copy(this.gizmoPivot.position);
-                this.dragPositions = new Map(this.selection.map((object) => [object, object.position.clone()]));
-            }
-            if (!event.value) {
-                this.edgePointer = null;
-                this.updateGizmo();
-            }
-        });
-        this.gizmo.addEventListener('objectChange', () => {
-            const delta = this.gizmoPivot.position.clone().sub(this.dragOrigin);
-            delta.set(Math.round(delta.x), 0, Math.round(delta.z));
-            let changed = false;
-            for (const root of this.selection) {
-                const origin = this.dragPositions.get(root);
-                if (!origin) continue;
-                const next = origin.clone().add(delta);
-                if (!root.position.equals(next)) {
-                    root.position.copy(next);
-                    changed = true;
-                }
-            }
-            if (changed) this.changed();
-        });
+
+    get selected() {
+        return this.selection.object;
     }
 
-    initializeOutlines() {
-        this.composer = new EffectComposer(this.renderer);
-        this.composer.addPass(new RenderPass(this.root, this.camera));
-        this.otherOutline = this.createOutline('#43b7d3', 2.3);
-        this.primaryOutline = this.createOutline('#ef9b38', 3.5);
-        this.hoverOutline = this.createOutline('#f9fbff', 2.0);
-        this.composer.addPass(this.otherOutline);
-        this.composer.addPass(this.primaryOutline);
-        this.composer.addPass(this.hoverOutline);
-        this.composer.addPass(new OutputPass());
+    get gizmo() {
+        return this.selection.gizmo;
     }
 
-    createOutline(color, strength) {
-        const pass = new OutlinePass(new THREE.Vector2(1, 1), this.root, this.camera);
-        pass.visibleEdgeColor.set(color);
-        pass.hiddenEdgeColor.set(color);
-        pass.edgeStrength = strength;
-        pass.edgeThickness = 1.2;
-        pass.selectedObjects = [];
-        return pass;
+    get gizmoDragging() {
+        return this.selection.dragging;
     }
 
     attachEvents() {
@@ -128,7 +73,7 @@ export class MuseumScene {
         window.addEventListener('pointermove', (event) => this.onPointerMove(event));
         window.addEventListener('pointerup', (event) => this.onPointerUp(event));
         this.canvas.addEventListener('dblclick', (event) => {
-            if (!this.pick(event)) this.setSelection([]);
+            if (!this.pick(event)) this.setSelection(null);
         });
         this.canvas.addEventListener('contextmenu', (event) => event.preventDefault());
         this.canvas.addEventListener('wheel', (event) => this.onWheel(event), { passive: false });
@@ -150,7 +95,7 @@ export class MuseumScene {
         this.camera.bottom = -half;
         this.camera.updateProjectionMatrix();
         this.renderer.setSize(width, height, false);
-        this.composer.setSize(width, height);
+        this.selection.resize(width, height);
     }
 
     screenToGround(clientX, clientY) {
@@ -165,19 +110,53 @@ export class MuseumScene {
         return new THREE.Vector3(Math.round(point.x), 0, Math.round(point.z));
     }
 
+
     pick(event) {
         const rect = this.canvas.getBoundingClientRect();
-        if (event.clientX < rect.left || event.clientY < rect.top || event.clientX > rect.right || event.clientY > rect.bottom) return null;
-        this.pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
-        this.raycaster.setFromCamera(this.pointer, this.camera);
-        const intersections = this.raycaster.intersectObjects(this.instances, true);
-        const hitRoots = [];
-        for (const hit of intersections) {
-            let parent = hit.object;
-            while (parent && !this.instances.includes(parent)) parent = parent.parent;
-            if (parent && !hitRoots.includes(parent)) hitRoots.push(parent);
+
+        if (
+            event.clientX < rect.left ||
+            event.clientY < rect.top ||
+            event.clientX > rect.right ||
+            event.clientY > rect.bottom
+        ) {
+            return null;
         }
-        return hitRoots[0] || null;
+
+        this.pointer.set(
+            (event.clientX - rect.left) / rect.width * 2 - 1,
+            -(event.clientY - rect.top) / rect.height * 2 + 1
+        );
+
+        this.raycaster.setFromCamera(this.pointer, this.camera);
+
+        const roots = this.instances.filter(root => this.filters.isSelectable(root));
+
+        const intersections = this.raycaster.intersectObjects(roots, true);
+
+        for (const hit of intersections) {
+            const material = Array.isArray(hit.object.material)
+                ? hit.object.material[hit.face?.materialIndex ?? 0]
+                : hit.object.material;
+
+            if (!material?.visible || material.opacity === 0) continue;
+
+            let parent = hit.object;
+            let visible = true;
+
+            while (parent && !roots.includes(parent)) {
+                if (!parent.visible || parent.userData.isLightPath) {
+                    visible = false;
+                    break;
+                }
+
+                parent = parent.parent;
+            }
+
+            if (visible && parent) return parent;
+        }
+
+        return null;
     }
 
     onPointerDown(event) {
@@ -211,25 +190,25 @@ export class MuseumScene {
             }
             return;
         }
-        this.hoverOutline.selectedObjects = [];
-        const hovered = this.pick(event);
-        if (hovered && !this.selection.includes(hovered)) this.hoverOutline.selectedObjects = [hovered];
+        this.selection.hover(this.pick(event));
     }
+
 
     onPointerUp(event) {
         if (!this.pointerDown) return;
+
         const down = this.pointerDown;
+
         this.pointerDown = null;
-        if (!down.moved && down.button === 0 && !this.gizmoDragging && !this.gizmo.axis) {
-            if (down.hit) {
-                if (event.shiftKey) {
-                    const next = this.selection.filter((object) => object !== down.hit);
-                    if (next.length === this.selection.length) next.push(down.hit);
-                    this.setSelection(next);
-                } else {
-                    this.setSelection([down.hit]);
-                }
-            }
+
+        if (
+            !down.moved &&
+            down.button === 0 &&
+            !this.gizmoDragging &&
+            !this.gizmo.axis &&
+            down.hit
+        ) {
+            this.setSelection(down.hit);
         }
     }
 
@@ -249,121 +228,66 @@ export class MuseumScene {
         this.camera.updateMatrixWorld();
     }
 
-    add(id, position) {
+
+    add(id, position, rotation = 0) {
         const root = this.assets.instantiate(id);
+
         root.position.copy(this.snap(position || new THREE.Vector3()));
+        root.rotation.y = rotation;
+
         this.root.add(root);
         this.instances.push(root);
-        this.setSelection([root]);
+
+        this.filters.apply(root);
+
+        this.setSelection(root);
         this.changed();
+
         return root;
     }
 
-    setSelection(roots) {
-        this.selection = roots.filter(
-            (root) => this.instances.includes(root)
-        );
-
-        const selected = new Set(this.selection);
-        const maxLights = 8;
-
-        let activeLights = 0;
-
-        for (const instance of this.instances) {
-            const isSelected = selected.has(instance);
-
-            instance.traverse((node) => {
-                if (!node.isSpotLight || !node.userData.isMuseumSpot) {
-                    return;
-                }
-
-                const enabled = isSelected && activeLights < maxLights;
-
-                if (!enabled && node.visible && node.shadow) {
-                    node.shadow.dispose();
-                    node.shadow.map = null;
-                    node.shadow.mapPass = null;
-                }
-
-                if (enabled) {
-                    activeLights++;
-
-                    if (node.shadow) {
-                        node.shadow.needsUpdate = true;
-                    }
-                }
-
-                node.visible = enabled;
-            });
-        }
-
-        this.primaryOutline.selectedObjects = this.selection.length
-            ? [this.selection.at(-1)]
-            : [];
-
-        this.otherOutline.selectedObjects = this.selection.slice(0, -1);
-        this.hoverOutline.selectedObjects = [];
-
-        this.updateGizmo();
-        this.onUpdate();
+    setSelection(root) {
+        this.selection.set(root);
     }
 
-    updateGizmo() {
-        if (this.gizmoDragging) return;
-        if (!this.selection.length) {
-            this.gizmo.detach();
-            return;
-        }
-        const center = new THREE.Vector3();
-        for (const object of this.selection) center.add(object.position);
-        center.multiplyScalar(1 / this.selection.length);
-        const grid = new THREE.Vector3(Math.round(center.x), 0, Math.round(center.z));
-        const cell = new THREE.Vector3(Math.round(center.x - 0.5) + 0.5, 0, Math.round(center.z - 0.5) + 0.5);
-        const pivot = center.distanceToSquared(grid) <= center.distanceToSquared(cell) ? grid : cell;
-        this.gizmoPivot.position.copy(pivot);
-        this.lastGizmoPosition.copy(pivot);
-        this.gizmo.attach(this.gizmoPivot);
-    }
+    remove(root) {
+        if (!this.instances.includes(root)) return;
 
-    rotateSelection(clockwise) {
-        if (!this.selection.length) return;
-        const pivot = this.gizmoPivot.position.clone();
-        const radians = clockwise ? -Math.PI / 2 : Math.PI / 2;
-        for (const object of this.selection) {
-            object.position.sub(pivot).applyAxisAngle(THREE.Object3D.DEFAULT_UP || new THREE.Vector3(0, 1, 0), radians).add(pivot);
-            object.position.set(Math.round(object.position.x), 0, Math.round(object.position.z));
-            object.rotation.y += radians;
+        if (this.selected === root) {
+            this.setSelection(null);
         }
-        this.updateGizmo();
+
+        this.filters.restore(root);
+
+        root.removeFromParent();
+
+        this.instances.splice(this.instances.indexOf(root), 1);
+
+        root.traverse(node => {
+            node.shadow?.dispose();
+            node.geometry?.dispose();
+
+            for (const material of [].concat(node.material || [])) {
+                material.dispose();
+            }
+        });
+
+        this.selection.hover(null);
         this.changed();
     }
 
     removeSelection() {
-        for (const root of this.selection) {
-            this.root.remove(root);
-            this.instances.splice(this.instances.indexOf(root), 1);
-
-            root.traverse((node) => {
-                node.shadow?.dispose();
-                node.geometry?.dispose();
-
-                const materials = Array.isArray(node.material)
-                    ? node.material
-                    : [node.material];
-
-                for (const material of materials) {
-                    material?.dispose();
-                }
-            });
+        if (this.selected) {
+            this.remove(this.selected);
         }
-
-        this.setSelection([]);
-        this.changed();
     }
 
     clear() {
-        this.setSelection(this.instances.slice());
-        this.removeSelection();
+        this.setSelection(null);
+
+        for (const root of [...this.instances]) {
+            this.remove(root);
+        }
     }
 
     onDragOver(event) {
@@ -380,6 +304,7 @@ export class MuseumScene {
         this.stopPlacement();
         if (!this.assets.templates.has(id)) return;
         const ghost = this.assets.instantiate(id);
+        ghost.rotation.y = this.placementRotation;
         ghost.traverse((node) => {
             if (node.isLight) node.castShadow = false;
             if (!node.isMesh) return;
@@ -397,7 +322,7 @@ export class MuseumScene {
         });
         this.placement = { id, ghost, point: null };
         this.root.add(ghost);
-        this.hoverOutline.selectedObjects = [];
+        this.selection.hover(null);
     }
 
     movePlacement(event) {
@@ -416,7 +341,7 @@ export class MuseumScene {
         event.preventDefault();
         const point = this.snap(this.screenToGround(event.clientX, event.clientY));
         this.stopPlacement();
-        if (point) this.add(id, point);
+        if (point) this.add(id, point, this.placementRotation);
     }
 
     stopPlacement() {
@@ -452,7 +377,7 @@ export class MuseumScene {
 
     changed() {
         this.revision++;
-        this.onUpdate();
+        this.onUpdate?.();
     }
 
     animate() {
@@ -461,6 +386,6 @@ export class MuseumScene {
         const dt = Math.min((now - this.previousFrame) / 1000, 0.05);
         this.previousFrame = now;
         this.autoPan(dt);
-        this.composer.render();
+        this.selection.render();
     }
 }

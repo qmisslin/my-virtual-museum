@@ -54,11 +54,13 @@ export class AmbientOcclusionBaker {
                     ? geometry.index.count
                     : position.count;
 
-                const ranges = Array.isArray(node.material)
+                const original = editor.filters.getMaterial(node);
+
+                const ranges = Array.isArray(original)
                     ? geometry.groups.filter((group) =>
-                        this.isOccluder(node.material[group.materialIndex])
+                        this.isOccluder(original[group.materialIndex])
                     )
-                    : this.isOccluder(node.material)
+                    : this.isOccluder(original)
                         ? [{ start: 0, count }]
                         : [];
 

@@ -1,4 +1,3 @@
-
 import * as THREE from 'three';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
@@ -110,18 +109,20 @@ export class AtlasRenderer {
             instance.traverseVisible((node) => {
                 if (
                     !node.isMesh ||
-                    !node.castShadow ||
+                    !this.editor.filters.getCastShadow(node) ||
                     node.userData.isLightPath
                 ) {
                     return;
                 }
 
-                const material = Array.isArray(node.material)
-                    ? node.material.map((entry) =>
+                const original = this.editor.filters.getMaterial(node);
+
+                const material = Array.isArray(original)
+                    ? original.map((entry) =>
                         canCastShadow(entry) ? entry : null
                     )
-                    : canCastShadow(node.material)
-                        ? node.material
+                    : canCastShadow(original)
+                        ? original
                         : null;
 
                 if (

@@ -87,35 +87,6 @@ button.danger {
     display: none;
 }
 
-#selection-panel {
-    right: 16px;
-    top: 84px;
-    width: 255px;
-    padding: 14px;
-}
-
-#selection-panel[hidden] {
-    display: none;
-}
-
-.panel-heading {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: 12px;
-}
-
-#selection-count {
-    color: #657381;
-    font-size: 12px;
-}
-
-.selection-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 7px;
-}
-
 #library {
     left: 16px;
     right: 16px;
@@ -185,9 +156,6 @@ button.danger {
         right: 16px;
     }
 
-    #selection-panel {
-        top: 124px;
-    }
 
     #library {
         height: 184px;
@@ -200,5 +168,84 @@ button.danger {
     .asset-tile img {
         width: 110px;
         height: 88px;
+    }
+}
+
+.icon-button {
+    width: 34px;
+    height: 34px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 7px;
+}
+
+.icon-button svg {
+    display: block;
+    width: 18px;
+    height: 18px;
+    fill: currentColor;
+    pointer-events: none;
+}
+
+#selection-panel {
+    display: flex;
+    gap: 4px;
+    padding: 4px;
+    width: max-content;
+    border-radius: 9px;
+    transform: translate(-50%, -100%);
+    z-index: 4;
+}
+
+#selection-panel[hidden] {
+    display: none;
+}
+
+#library-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+#categories {
+    flex: 1;
+    min-width: 0;
+}
+
+#library-actions {
+    display: flex;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+#category-filters {
+    right: 16px;
+    bottom: 236px;
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    max-width: calc(100vw - 32px);
+    gap: 4px;
+    padding: 5px;
+    border-radius: 9px;
+}
+
+#category-filters button {
+    font-size: 11px;
+    padding: 5px 8px;
+    border-radius: 6px;
+}
+
+#editor.busy #scene,
+#editor.busy #library,
+#editor.busy #category-filters,
+#editor.busy #selection-panel {
+    pointer-events: none;
+}
+
+@media (max-width: 650px) {
+    #category-filters {
+        bottom: 212px;
     }
 }

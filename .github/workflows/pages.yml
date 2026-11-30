@@ -31,8 +31,16 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      - name: Build editor and player
-        run: npm run build
+      - name: Build player libraries
+        run: npm run build:player
+
+      - name: Copy editor sources
+        run: |
+          mkdir -p dist/editor/assets
+          cp editor/*.js dist/editor/
+          cp editor/index.html dist/editor/
+          cp editor/style.css dist/editor/
+          cp editor/assets/all.glb dist/editor/assets/
 
       - name: Prepare player demo
         run: |

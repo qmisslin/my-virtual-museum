@@ -40,7 +40,7 @@ export class MuseumContent {
                     document.baseURI
                 );
             } else {
-                base = new URL('./assets/', model);
+                base = new URL('./', model);
             }
         }
 
@@ -126,7 +126,9 @@ export class MuseumContent {
         return {
             manifest,
             templates,
-            artworks
+            infos: [...infos.values()],
+            artworks,
+            atlasTexture: null
         };
     }
 
@@ -302,7 +304,13 @@ export class MuseumContent {
     }
 
     async applyTemplates(model, content, assetsBase) {
-        if (!content.templates.length) return 0;
+        const hasInfoAtlas = content.infos.some(
+            marker => marker.atlas
+        );
+
+        if (!content.templates.length && !hasInfoAtlas) {
+            return 0;
+        }
 
         const filename =
             content.manifest?.templateAtlas?.filename ??
@@ -394,9 +402,7 @@ export class MuseumContent {
             }
         }
 
-        if (!count) {
-            texture.dispose();
-        }
+        content.atlasTexture = texture;
 
         console.info('[Museum] Templates configured', {
             templates: count,
@@ -422,7 +428,6 @@ export class MuseumContent {
         root.userData.museumArtwork = {
             markerId: entry.id,
             name: entry.marker.name ?? '',
-            description: entry.marker.description ?? '',
             filename: data.filename
         };
 

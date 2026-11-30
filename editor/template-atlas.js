@@ -3,6 +3,7 @@ import { MarkerGeometry } from './marker-geometry.js';
 export class TemplateAtlas {
     static SIZE = 4096;
     static PADDING_RATIO = 0.003;
+    static INFO_SIZE = 2;
     static NAMESPACE = 'http://www.w3.org/2000/svg';
 
     static pack(entries, size, padding) {
@@ -46,7 +47,14 @@ export class TemplateAtlas {
 
         const entries = markers.map(marker => ({
             marker,
-            ...MarkerGeometry.measure(marker)
+
+            ...(marker.type === 'info'
+                ? {
+                    width: this.INFO_SIZE,
+                    height: this.INFO_SIZE
+                }
+                : MarkerGeometry.measure(marker)
+            )
         }));
 
         entries.sort((a, b) =>
@@ -199,7 +207,8 @@ export class TemplateAtlas {
 
             const group = this.element('g', {
                 id: marker.id.replace(/[^a-zA-Z0-9_-]/g, '_'),
-                'data-template-name': marker.name
+                'data-template-name': marker.name,
+                'data-marker-type': marker.type
             });
 
             const stroke = Math.min(1.5, width / 10, height / 10);

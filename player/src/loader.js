@@ -6,7 +6,7 @@ import { MuseumContent } from './content.js';
 import { MuseumInfo } from './info.js';
 
 export class MuseumLoader {
-    static ENVIRONMENT_URL = new URL('../environment.hdr', import.meta.url).href;
+    static ENVIRONMENT_URL = new URL('../assets/environment.hdr', import.meta.url).href;
 
     // Glass material
     static GLASS_COLOR = 0xffffff;
@@ -26,10 +26,9 @@ export class MuseumLoader {
         this.scene = scene;
         this.model = null;
         this.environment = null;
+        this.templateTexture = null;
 
-        this.environmentUrl =
-            options.environmentUrl ??
-            MuseumLoader.ENVIRONMENT_URL;
+        this.environmentUrl = options.environmentUrl ?? null;
 
         this.configureToneMapping =
             options.configureToneMapping ?? true;
@@ -44,14 +43,14 @@ export class MuseumLoader {
         this.artworks = [];
     }
 
-    async loadEnvironment() {
+    async loadEnvironment(
+        url = this.environmentUrl ?? MuseumLoader.ENVIRONMENT_URL
+    ) {
         if (this.environment) {
             return this.environment;
         }
 
-        this.environment = await new HDRLoader().loadAsync(
-            this.environmentUrl
-        );
+        this.environment = await new HDRLoader().loadAsync(url);
 
         this.environment.mapping = THREE.EquirectangularReflectionMapping;
         this.environment.name = 'MuseumEnvironment';
@@ -113,12 +112,19 @@ export class MuseumLoader {
                 material => material.isMeshStandardMaterial
             )
         ) {
-            await this.loadEnvironment();
+            await this.loadEnvironment(
+                this.environmentUrl ??
+                this.content.getAssetUrl(
+                    'environment.hdr',
+                    assetsBase
+                )
+            );
         }
 
         this.disposeModel();
 
         this.model = gltf.scene;
+        this.templateTexture = content.atlasTexture;
 
         for (const material of materials) {
             this.configureMaterial(material);
@@ -856,7 +862,7 @@ export class MuseumLoader {
 
 
     disposeModel() {
-        this.info.close();
+        this.info.dispose();
         this.artworks = [];
 
         if (!this.model) return;
@@ -865,6 +871,10 @@ export class MuseumLoader {
         const geometries = new Set();
         const materials = new Set();
         const textures = new Set();
+
+        if (this.templateTexture) {
+            textures.add(this.templateTexture);
+        }
         const skeletons = new Set();
 
         this.model.traverse(node => {
@@ -927,6 +937,7 @@ export class MuseumLoader {
             texture.dispose();
         }
 
+        this.templateTexture = null;
         this.model = null;
     }
 

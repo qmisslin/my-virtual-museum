@@ -74,7 +74,7 @@ export class MuseumPlayer {
             this.renderer,
             this.scene,
             {
-                environmentUrl: './environment.hdr',
+                environmentUrl: './assets/environment.hdr',
                 assetsUrl: './assets/',
                 templateResolution: 4096
             }
@@ -126,7 +126,7 @@ export class MuseumPlayer {
         try {
             this.status.textContent = 'Loading museum...';
 
-            await this.loader.load('./museum.glb', (progress) => {
+            await this.loader.load('./assets/museum.glb', (progress) => {
                 const percentage = THREE.MathUtils.clamp(
                     Math.round(progress * 100),
                     0,
@@ -191,6 +191,8 @@ export class MuseumPlayer {
             this.previousTime = time;
 
             this.update(delta);
+
+            this.loader.info.update(delta);
 
             if (trackedModel !== this.loader.model) {
                 trackedModel = this.loader.model;
@@ -294,7 +296,7 @@ export class MuseumPlayer {
         this.active = false;
 
         this.reticle.hidden = true;
-        this.loader.info.close();
+        this.loader.info.close(true);
 
         this.resetInputs();
 

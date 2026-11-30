@@ -80,8 +80,6 @@ export class EditorMarkers {
                 marker.name = this.nextName(marker.type);
             }
 
-            marker.description = previous?.description ?? '';
-
             marker.artwork = previous?.artwork
                 ? structuredClone(previous.artwork)
                 : null;
@@ -142,7 +140,7 @@ export class EditorMarkers {
         );
     }
 
-    rename(marker, name, description = '') {
+    rename(marker, name) {
         const normalized = name.trim();
 
         if (!normalized) {
@@ -154,7 +152,6 @@ export class EditorMarkers {
         }
 
         marker.name = normalized;
-        marker.description = description;
         marker.element.textContent = normalized;
 
         this.editor.changed();
@@ -169,21 +166,18 @@ export class EditorMarkers {
         };
 
         if (marker.type === 'info') {
-            record.description = marker.description;
             record.artwork = this.editor.artworks.serialize(marker);
         }
 
-        if (marker.type === 'template') {
-            const rectangle = atlas?.get(marker.id);
+        const rectangle = atlas?.get(marker.id);
 
-            if (rectangle) {
-                record.atlas = {
-                    x: rectangle.x,
-                    y: rectangle.y,
-                    width: rectangle.width,
-                    height: rectangle.height
-                };
-            }
+        if (rectangle) {
+            record.atlas = {
+                x: rectangle.x,
+                y: rectangle.y,
+                width: rectangle.width,
+                height: rectangle.height
+            };
         }
 
         return record;

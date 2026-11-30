@@ -6,7 +6,6 @@ export class MarkerDialog {
         this.form = document.getElementById('marker-form');
         this.title = document.getElementById('marker-title');
         this.name = document.getElementById('marker-name');
-        this.description = document.getElementById('marker-description');
         this.infoFields = document.getElementById('marker-info-fields');
         this.file = document.getElementById('artwork-file');
         this.filename = document.getElementById('artwork-filename');
@@ -69,7 +68,6 @@ export class MarkerDialog {
             : 'Edit info';
 
         this.name.value = marker.name;
-        this.description.value = marker.description;
 
         this.infoFields.hidden = marker.type !== 'info';
 
@@ -107,7 +105,7 @@ export class MarkerDialog {
         this.busy = true;
 
         const controls = this.form.querySelectorAll(
-            'button, input, textarea'
+            'button, input'
         );
 
         for (const control of controls) {
@@ -125,11 +123,7 @@ export class MarkerDialog {
                 }
             }
 
-            this.editor.markers.rename(
-                marker,
-                name,
-                marker.type === 'info' ? this.description.value : ''
-            );
+            this.editor.markers.rename(marker, name);
 
             const artwork = this.editor.artworks.objects.get(marker.id);
 

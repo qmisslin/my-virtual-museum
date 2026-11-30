@@ -26,7 +26,7 @@ export class MuseumIO {
         return {
             format: 'my-virtual-museum',
 
-            version: 4,
+            version: 5,
 
             templateAtlas: {
                 filename: 'template.svg',
@@ -263,7 +263,7 @@ export class MuseumIO {
             });
 
             const atlas = TemplateAtlas.layout(
-                this.editor.markers.list('template')
+                this.editor.markers.list()
             );
 
             cache.output = this.output.buildOutput(
@@ -367,10 +367,10 @@ export class MuseumIO {
 
 
     exportTemplate() {
-        const markers = this.editor.markers.list('template');
+        const markers = this.editor.markers.list();
 
         if (!markers.length) {
-            throw new Error('No templates in the scene');
+            throw new Error('No templates or info markers in the scene');
         }
 
         const atlas = TemplateAtlas.layout(markers);
@@ -380,7 +380,7 @@ export class MuseumIO {
             'template.svg'
         );
 
-        this.report(markers.length + ' templates exported');
+        this.report(markers.length + ' atlas regions exported');
     }
 
     download(blob, filename) {

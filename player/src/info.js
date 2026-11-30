@@ -1,28 +1,23 @@
 import * as THREE from 'three';
 
 export class MuseumInfo {
-    static WIDTH = 1024;
-    static MAX_TEXTURE_SIZE = 4096;
-
-    static PADDING = 48;
-    static TITLE_SIZE = 44;
-    static TITLE_LINE_HEIGHT = 56;
-    static BODY_SIZE = 32;
-    static BODY_LINE_HEIGHT = 44;
-
-    static TITLE_GAP = 24;
+    static FADE_DURATION = 0.25;
     static SCREEN_FRACTION = 0.7;
+    static RENDER_ORDER = 10000;
 
     constructor(loader) {
         this.loader = loader;
 
         this.raycaster = new THREE.Raycaster();
-        this.center = new THREE.Vector2(0, 0);
+        this.center = new THREE.Vector2();
 
         this.cameraPosition = new THREE.Vector3();
 
         this.sprite = null;
         this.currentMarker = null;
+
+        this.opacity = 0;
+        this.targetOpacity = 0;
     }
 
     isVisible(object) {
@@ -93,6 +88,7 @@ export class MuseumInfo {
             }
 
             // Transparent surfaces do not block info selection.
+
             if (
                 material.transparent ||
                 material.opacity === 0
@@ -100,7 +96,8 @@ export class MuseumInfo {
                 continue;
             }
 
-            // The nearest opaque surface blocks hidden info markers.
+            // Opaque surfaces block hidden info markers.
+
             return null;
         }
 
@@ -118,245 +115,101 @@ export class MuseumInfo {
         const id = hit.marker.id ?? hit.object.uuid;
 
         if (this.currentMarker === id) {
-            this.close();
-            return null;
+            if (this.targetOpacity === 0) {
+                this.targetOpacity = 1;
+            } else {
+                this.close();
+            }
+
+            return hit.marker;
         }
 
-        this.show(
+        const sprite = this.show(
             hit.marker,
             hit.point,
             camera,
             id
         );
 
-        return hit.marker;
+        return sprite ? hit.marker : null;
     }
 
-    wrapText(context, text, maxWidth) {
-        const lines = [];
-
-        for (const paragraph of String(text).split(/\r?\n/)) {
-            const words = paragraph.trim().split(/\s+/);
-
-            let line = '';
-
-            for (const word of words) {
-                if (!word) continue;
-
-                const candidate = line
-                    ? line + ' ' + word
-                    : word;
-
-                if (
-                    context.measureText(candidate).width <=
-                    maxWidth
-                ) {
-                    line = candidate;
-                    continue;
-                }
-
-                if (line) {
-                    lines.push(line);
-                    line = '';
-                }
-
-                if (
-                    context.measureText(word).width <=
-                    maxWidth
-                ) {
-                    line = word;
-                    continue;
-                }
-
-                // Wrap long words without losing their content.
-                for (const character of Array.from(word)) {
-                    const fragment = line + character;
-
-                    if (
-                        line &&
-                        context.measureText(fragment).width >
-                        maxWidth
-                    ) {
-                        lines.push(line);
-                        line = character;
-                    } else {
-                        line = fragment;
-                    }
-                }
-            }
-
-            lines.push(line);
-        }
-
-        return lines;
-    }
-
-    createTexture(marker) {
-        const width = MuseumInfo.WIDTH;
-        const padding = MuseumInfo.PADDING;
-        const contentWidth = width - padding * 2;
-
-        const canvas = document.createElement('canvas');
-        const context = canvas.getContext('2d', {
-            alpha: true
-        });
-
-        if (!context) {
-            throw new Error('Unable to create info canvas');
-        }
-
-        const titleFont =
-            '600 ' + MuseumInfo.TITLE_SIZE + 'px sans-serif';
-
-        const bodyFont =
-            MuseumInfo.BODY_SIZE + 'px sans-serif';
-
-        const title = String(marker.name ?? '').trim();
-        const description = String(marker.description ?? '');
-
-        context.font = titleFont;
-
-        const titleLines = this.wrapText(
-            context,
-            title,
-            contentWidth
-        );
-
-        context.font = bodyFont;
-
-        const bodyLines = description
-            ? this.wrapText(
-                context,
-                description,
-                contentWidth
-            )
-            : [];
-
-        const titleHeight =
-            titleLines.length *
-            MuseumInfo.TITLE_LINE_HEIGHT;
-
-        const bodyHeight =
-            bodyLines.length *
-            MuseumInfo.BODY_LINE_HEIGHT;
-
-        const gap = bodyLines.length
-            ? MuseumInfo.TITLE_GAP
-            : 0;
-
-        const height =
-            padding * 2 +
-            titleHeight +
-            gap +
-            bodyHeight;
-
-        const maximum = Math.min(
-            MuseumInfo.MAX_TEXTURE_SIZE,
-            this.loader.renderer.capabilities.maxTextureSize
-        );
-
-        const ratio = Math.min(
-            1,
-            maximum / Math.max(width, height)
-        );
-
-        canvas.width = Math.max(
-            1,
-            Math.ceil(width * ratio)
-        );
-
-        canvas.height = Math.max(
-            1,
-            Math.ceil(height * ratio)
-        );
-
-        context.scale(
-            canvas.width / width,
-            canvas.height / height
-        );
-
-        context.fillStyle = '#ffffff';
-
-        context.beginPath();
-        context.roundRect(
-            0,
-            0,
-            width,
-            height,
-            24
-        );
-        context.fill();
-
-        context.fillStyle = '#000000';
-        context.textAlign = 'left';
-        context.textBaseline = 'top';
-
-        let y = padding;
-
-        context.font = titleFont;
-
-        for (const line of titleLines) {
-            context.fillText(line, padding, y);
-
-            y += MuseumInfo.TITLE_LINE_HEIGHT;
-        }
-
-        y += gap;
-
-        context.font = bodyFont;
-
-        for (const line of bodyLines) {
-            context.fillText(line, padding, y);
-
-            y += MuseumInfo.BODY_LINE_HEIGHT;
-        }
-
-        const texture = new THREE.CanvasTexture(canvas);
-
-        texture.name = 'MuseumInfoTexture';
-        texture.colorSpace = THREE.SRGBColorSpace;
-
-        texture.minFilter = THREE.LinearFilter;
-        texture.magFilter = THREE.LinearFilter;
-
-        texture.generateMipmaps = false;
-        texture.needsUpdate = true;
-
-        return {
-            texture,
-            aspect: width / height
-        };
-    }
-
-    show(marker, point, camera, id) {
-        this.close();
+    validateRegion(region) {
+        if (!region) return false;
 
         const {
-            texture,
-            aspect
-        } = this.createTexture(marker);
+            x,
+            y,
+            width,
+            height
+        } = region;
 
-        const material = new THREE.SpriteMaterial({
-            map: texture,
+        const epsilon = 0.000001;
 
-            color: 0xffffff,
-            transparent: true,
+        return (
+            [x, y, width, height].every(Number.isFinite) &&
+            x >= 0 &&
+            y >= 0 &&
+            width > 0 &&
+            height > 0 &&
+            x + width <= 1 + epsilon &&
+            y + height <= 1 + epsilon
+        );
+    }
 
-            depthTest: false,
-            depthWrite: false,
+    createRegionTexture(marker) {
+        const atlas = this.loader.templateTexture;
+        const region = marker.atlas;
 
-            toneMapped: false,
-            fog: false
-        });
+        if (!atlas) {
+            console.warn(
+                '[Museum] Missing shared SVG atlas'
+            );
 
-        const sprite = new THREE.Sprite(material);
+            return null;
+        }
 
-        sprite.name = 'MuseumInfoPopup';
+        if (!this.validateRegion(region)) {
+            console.warn(
+                '[Museum] Missing or invalid info atlas region:',
+                marker.name
+            );
 
-        sprite.userData.isMuseumInfoPopup = true;
+            return null;
+        }
 
-        sprite.renderOrder = 10000;
+        // Share the original texture source without rasterizing again.
 
+        const texture = atlas.clone();
+
+        texture.name =
+            'MuseumInfoRegion-' + marker.name;
+
+        texture.channel = 0;
+        texture.flipY = false;
+
+        // Sprite UV coordinates start at the bottom-left.
+        // The SVG atlas coordinates start at the top-left.
+
+        texture.offset.set(
+            region.x,
+            region.y + region.height
+        );
+
+        texture.repeat.set(
+            region.width,
+            -region.height
+        );
+
+        texture.center.set(0, 0);
+        texture.rotation = 0;
+
+        texture.updateMatrix();
+
+        return texture;
+    }
+
+    getPanelSize(camera, point, aspect) {
         camera.getWorldPosition(this.cameraPosition);
 
         const distance = Math.max(
@@ -372,8 +225,11 @@ export class MuseumInfo {
                 camera.getEffectiveFOV()
             );
 
-            viewHeight = 2 * distance * Math.tan(fov / 2);
-            viewWidth = viewHeight * camera.aspect;
+            viewHeight =
+                2 * distance * Math.tan(fov / 2);
+
+            viewWidth =
+                viewHeight * camera.aspect;
         } else if (camera.isOrthographicCamera) {
             viewHeight =
                 (camera.top - camera.bottom) / camera.zoom;
@@ -390,9 +246,65 @@ export class MuseumInfo {
             viewWidth * MuseumInfo.SCREEN_FRACTION / aspect
         );
 
-        const width = height * aspect;
+        return {
+            width: height * aspect,
+            height
+        };
+    }
 
-        sprite.scale.set(width, height, 1);
+    show(marker, point, camera, id) {
+        const texture = this.createRegionTexture(marker);
+
+        if (!texture) {
+            this.close();
+            return null;
+        }
+
+        this.close(true);
+
+        const material = new THREE.SpriteMaterial({
+            map: texture,
+
+            color: 0xffffff,
+            opacity: 0,
+
+            transparent: true,
+            blending: THREE.NormalBlending,
+
+            depthTest: false,
+            depthWrite: false,
+
+            toneMapped: false,
+            fog: false
+        });
+
+        const sprite = new THREE.Sprite(material);
+
+        sprite.name =
+            'MuseumInfoPopup-' + marker.name;
+
+        sprite.userData.isMuseumInfoPopup = true;
+
+        sprite.renderOrder = MuseumInfo.RENDER_ORDER;
+
+        const region = marker.atlas;
+        const image = texture.image;
+
+        const aspect =
+            (region.width * image.width) /
+            (region.height * image.height);
+
+        const size = this.getPanelSize(
+            camera,
+            point,
+            aspect
+        );
+
+        sprite.scale.set(
+            size.width,
+            size.height,
+            1
+        );
 
         this.loader.scene.updateWorldMatrix(true, false);
 
@@ -405,22 +317,76 @@ export class MuseumInfo {
         this.sprite = sprite;
         this.currentMarker = id;
 
+        this.opacity = 0;
+        this.targetOpacity = 1;
+
         return sprite;
     }
 
-    close() {
+    update(delta) {
         if (!this.sprite) return;
 
-        this.sprite.removeFromParent();
+        if (this.opacity === this.targetOpacity) {
+            return;
+        }
 
-        this.sprite.material.map?.dispose();
-        this.sprite.material.dispose();
+        const duration = Math.max(
+            MuseumInfo.FADE_DURATION,
+            0.001
+        );
+
+        const step =
+            Math.max(0, Math.min(delta, 0.1)) /
+            duration;
+
+        if (this.targetOpacity > this.opacity) {
+            this.opacity = Math.min(
+                this.targetOpacity,
+                this.opacity + step
+            );
+        } else {
+            this.opacity = Math.max(
+                this.targetOpacity,
+                this.opacity - step
+            );
+        }
+
+        this.sprite.material.opacity = this.opacity;
+
+        if (
+            this.opacity === 0 &&
+            this.targetOpacity === 0
+        ) {
+            this.destroySprite();
+        }
+    }
+
+    close(immediate = false) {
+        this.targetOpacity = 0;
+
+        if (immediate) {
+            this.destroySprite();
+        }
+    }
+
+    destroySprite() {
+        if (this.sprite) {
+            this.sprite.removeFromParent();
+
+            // Dispose the region texture, not the shared atlas.
+
+            this.sprite.material.map?.dispose();
+            this.sprite.material.dispose();
+        }
 
         this.sprite = null;
         this.currentMarker = null;
+
+        this.opacity = 0;
+        this.targetOpacity = 0;
     }
 
     dispose() {
-        this.close();
+        this.close(true);
     }
 }

@@ -20,6 +20,8 @@ Un éditeur et un moteur de visualisation de musées virtuels 3D open source bas
 - Mutualisation des géométries, matériaux et textures.
 - Compression automatique des textures en WebP.
 - Export des instances via l'extension `EXT_mesh_gpu_instancing`.
+- Atlas SVG commun aux templates et aux panneaux d'information.
+- Importation et positionnement d'œuvres GLB externes.
 
 ### Player
 
@@ -31,6 +33,9 @@ Un éditeur et un moteur de visualisation de musées virtuels 3D open source bas
 - Frustum culling individuel des instances.
 - Rendu sans éclairage dynamique ni post-processing.
 - Navigation à la première personne sur ordinateur et mobile.
+- Chargement automatique des œuvres externes.
+- Rasterisation haute définition de l'atlas SVG.
+- Panneaux d'information 3D transparents avec apparition progressive.
 - Bibliothèques JavaScript indépendantes et minifiées.
 
 ## Architecture
@@ -49,8 +54,12 @@ Un éditeur et un moteur de visualisation de musées virtuels 3D open source bas
 │   ├── app.js
 │   ├── index.html
 │   ├── inspect.html
-│   ├── environment.hdr
-│   └── museum.glb
+│   └── assets/
+│       ├── environment.hdr
+│       ├── museum.glb
+│       ├── museum-src.glb
+│       ├── template.svg
+│       └── ...
 ├── package.json
 └── README.md
 ```
@@ -77,17 +86,13 @@ npm run dev
 
 ## Compilation
 
-Compiler l'ensemble du projet :
+Compiler les bibliothèques du player :
 
 ```bash
 npm run build
 ```
 
-Compiler uniquement l'éditeur :
-
-```bash
-npm run build:editor
-```
+L'éditeur utilise directement ses sources ES Modules, sans compilation.
 
 Générer uniquement les bibliothèques du player :
 
@@ -114,10 +119,11 @@ Le loader utilise le renderer et la scène Three.js de l'application hôte, sans
 import { MuseumLoader } from './js/loader.min.js';
 
 const loader = new MuseumLoader(renderer, scene, {
-    environmentUrl: './environment.hdr'
+    environmentUrl: './assets/environment.hdr',
+    assetsUrl: './assets/'
 });
 
-const museum = await loader.load('./museum.glb');
+const museum = await loader.load('./assets/museum.glb');
 ```
 
 ### Optimisation de la visibilité
@@ -129,11 +135,35 @@ import { MuseumVisibility } from './js/visibility.min.js';
 
 const visibility = new MuseumVisibility(museum);
 
-renderer.setAnimationLoop(() => {
+let previousTime = null;
+
+renderer.setAnimationLoop(time => {
+    const delta = previousTime === null
+        ? 0
+        : (time - previousTime) / 1000;
+
+    previousTime = time;
+
+    loader.info.update(delta);
     visibility.update(camera, renderer);
+
     renderer.render(scene, camera);
 });
 ```
+
+### Panneaux d'information
+
+Les templates et les infos partagent une texture générée à partir de `assets/template.svg`.
+
+Les panneaux d'information utilisent chacun une région de cet atlas. Ils sont affichés en 3D face à la caméra, sans arrière-plan ajouté.
+
+```javascript
+renderer.domElement.addEventListener('click', () => {
+    loader.info.interact(camera);
+});
+```
+
+La méthode `loader.info.update(delta)` doit être appelée dans la boucle de rendu pour gérer les transitions d'opacité.
 
 ### Libération des ressources
 
@@ -161,6 +191,7 @@ loader.dispose();
 | D | Aller à droite |
 | Shift | Courir |
 | Souris | Regarder autour de soi |
+| Clic gauche | Ouvrir ou fermer un panneau info |
 | Escape | Pause |
 
 ### Mobile
@@ -169,6 +200,7 @@ loader.dispose();
 |---|---|
 | Joystick virtuel | Déplacement |
 | Glissement tactile | Orientation de la caméra |
+| Tap | Ouvrir ou fermer un panneau info |
 | Bouton pause | Pause |
 
 ## Technologies

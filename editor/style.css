@@ -326,8 +326,7 @@ button.danger {
     font-size: 16px;
 }
 
-#marker-dialog input[type="text"],
-#marker-dialog textarea {
+#marker-dialog input[type="text"] {
     width: 100%;
     padding: 9px;
     font: inherit;
@@ -335,11 +334,6 @@ button.danger {
     border: 1px solid #d4dbe2;
     border-radius: 8px;
     background: #fafbfd;
-}
-
-#marker-dialog textarea {
-    resize: vertical;
-    min-height: 90px;
 }
 
 .dialog-actions {

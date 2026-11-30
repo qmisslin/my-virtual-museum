@@ -211,16 +211,13 @@ export class TemplateAtlas {
                 'data-marker-type': marker.type
             });
 
-            const stroke = Math.min(1.5, width / 10, height / 10);
-
-            const border = this.element('rect', {
-                x: x + stroke / 2,
-                y: y + stroke / 2,
-                width: width - stroke,
-                height: height - stroke,
+            const rectangleElement = this.element('rect', {
+                x,
+                y,
+                width,
+                height,
                 fill: 'none',
-                stroke: '#c76a20',
-                'stroke-width': stroke
+                stroke: 'none'
             });
 
             const label = this.element('text', {
@@ -235,7 +232,7 @@ export class TemplateAtlas {
 
             label.textContent = marker.name;
 
-            group.append(border, label);
+            group.append(rectangleElement, label);
             svg.append(group);
         }
 

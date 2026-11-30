@@ -69,7 +69,11 @@ export class MuseumLoader {
     async load(url, onProgress = null) {
         const gltf = await this.loader.loadAsync(url, (event) => {
             if (onProgress && event.total > 0) {
-                onProgress(event.loaded / event.total);
+                onProgress(THREE.MathUtils.clamp(
+                    event.loaded / event.total,
+                    0,
+                    1
+                ));
             }
         });
 

@@ -97,7 +97,11 @@ export class MuseumPlayer {
             this.status.textContent = 'Loading museum...';
 
             await this.loader.load('./museum.glb', (progress) => {
-                const percentage = Math.round(progress * 100);
+                const percentage = THREE.MathUtils.clamp(
+                    Math.round(progress * 100),
+                    0,
+                    100
+                );
 
                 this.status.textContent =
                     `Loading museum... ${percentage}%`;

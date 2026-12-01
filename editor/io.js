@@ -26,7 +26,7 @@ export class MuseumIO {
         return {
             format: 'my-virtual-museum',
 
-            version: 5,
+            version: 6,
 
             templateAtlas: {
                 filename: 'template.svg',
@@ -45,6 +45,311 @@ export class MuseumIO {
                 markers: this.editor.markers.serialize(instance, atlas)
             }))
         };
+    }
+
+    async readGLBMetadata(file) {
+        if (file.size < 20) {
+            throw new Error('Invalid GLB header');
+        }
+
+        // Read only the GLB header and the first chunk header.
+
+        const header = await file.slice(0, 20).arrayBuffer();
+        const view = new DataView(header);
+
+        const magic = view.getUint32(0, true);
+        const version = view.getUint32(4, true);
+        const totalLength = view.getUint32(8, true);
+        const jsonLength = view.getUint32(12, true);
+        const chunkType = view.getUint32(16, true);
+
+        if (magic !== 0x46546c67) {
+            throw new Error('Invalid GLB signature');
+        }
+
+        if (version !== 2) {
+            throw new Error('Unsupported GLB version');
+        }
+
+        if (
+            totalLength !== file.size ||
+            jsonLength === 0 ||
+            jsonLength % 4 !== 0 ||
+            20 + jsonLength > totalLength
+        ) {
+            throw new Error('Invalid GLB length');
+        }
+
+        if (chunkType !== 0x4e4f534a) {
+            throw new Error('Missing GLB JSON chunk');
+        }
+
+        // Do not load geometry, textures or binary buffers.
+
+        const json = await file
+            .slice(20, 20 + jsonLength)
+            .text();
+
+        return JSON.parse(json);
+    }
+
+    isMuseumDocument(json) {
+        const entries = [
+            ...(json.nodes ?? []),
+            ...(json.scenes ?? [])
+        ];
+
+        return entries.some(entry =>
+            entry.extras?.museum?.format ===
+            'my-virtual-museum'
+        );
+    }
+
+    async classifyFiles(files) {
+        const museums = [];
+        const artworks = new Map();
+        const rejected = [];
+        const filenames = new Set();
+
+        for (const file of files) {
+            if (filenames.has(file.name)) {
+                throw new Error(
+                    'Duplicate filename: ' + file.name
+                );
+            }
+
+            filenames.add(file.name);
+        }
+
+        for (const file of files) {
+            if (!/\.glb$/i.test(file.name)) {
+                rejected.push(file.name);
+                continue;
+            }
+
+            try {
+                const json = await this.readGLBMetadata(file);
+
+                if (this.isMuseumDocument(json)) {
+                    museums.push(file);
+                } else {
+                    artworks.set(file.name, file);
+                }
+            } catch (error) {
+                rejected.push(file.name);
+
+                console.warn(
+                    '[Museum] Invalid GLB:',
+                    file.name,
+                    error
+                );
+            }
+        }
+
+        if (museums.length > 1) {
+            throw new Error(
+                'Select only one museum GLB at a time'
+            );
+        }
+
+        return {
+            museum: museums[0] ?? null,
+            artworks,
+            rejected
+        };
+    }
+
+    getArtworkAssignments() {
+        const assignments = new Map();
+
+        for (const marker of this.editor.markers.list()) {
+            // Support both legacy info attachments and artwork anchors.
+
+            if (
+                marker.type !== 'artwork' &&
+                marker.type !== 'info'
+            ) {
+                continue;
+            }
+
+            const filename = marker.artwork?.filename;
+
+            if (!filename) continue;
+
+            if (!assignments.has(filename)) {
+                assignments.set(filename, []);
+            }
+
+            assignments.get(filename).push(marker);
+        }
+
+        return assignments;
+    }
+
+    async importArtworkFiles(files) {
+        const assignments = this.getArtworkAssignments();
+
+        const result = {
+            loaded: 0,
+            ignored: [],
+            failed: [],
+            missing: []
+        };
+
+        const jobs = [];
+
+        for (const [filename, file] of files) {
+            const markers = assignments.get(filename);
+
+            if (!markers?.length) {
+                result.ignored.push(filename);
+                continue;
+            }
+
+            for (const marker of markers) {
+                jobs.push({
+                    marker,
+                    file
+                });
+            }
+        }
+
+        for (const [filename, markers] of assignments) {
+            if (files.has(filename)) continue;
+
+            const missing = markers.some(marker =>
+                !this.editor.artworks.objects.has(marker.id)
+            );
+
+            if (missing) {
+                result.missing.push(filename);
+            }
+        }
+
+        // Load sequentially to limit peak memory consumption.
+
+        for (let i = 0; i < jobs.length; i++) {
+            const { marker, file } = jobs[i];
+
+            this.report(
+                'Loading artwork ' +
+                (i + 1) + '/' + jobs.length +
+                ': ' + file.name
+            );
+
+            try {
+                const root = await this.editor.artworks.load(
+                    marker,
+                    file,
+                    false
+                );
+
+                if (root) {
+                    result.loaded++;
+                } else {
+                    result.failed.push({
+                        filename: file.name,
+                        markerId: marker.id
+                    });
+                }
+            } catch (error) {
+                result.failed.push({
+                    filename: file.name,
+                    markerId: marker.id,
+                    error: error.message
+                });
+
+                console.warn(
+                    '[Museum] Artwork loading failed:',
+                    file.name,
+                    marker.id,
+                    error
+                );
+            }
+        }
+
+        return result;
+    }
+
+    async importFiles(files) {
+        if (!files.length) return;
+
+        this.report('Inspecting GLB files...');
+
+        const {
+            museum,
+            artworks,
+            rejected
+        } = await this.classifyFiles(files);
+
+        // Import the museum first, regardless of file selection order.
+
+        if (museum) {
+            this.report('Importing museum: ' + museum.name);
+
+            await this.importGLB(museum);
+        }
+
+        // Resolve artwork references against the current museum.
+
+        const result = await this.importArtworkFiles(
+            artworks
+        );
+
+        if (museum) {
+            this.editor.setSelection(null);
+        }
+
+        const messages = [];
+
+        if (museum) {
+            messages.push(
+                this.editor.instances.length +
+                ' assets imported'
+            );
+        }
+
+        messages.push(
+            result.loaded + ' artworks loaded'
+        );
+
+        if (result.ignored.length) {
+            messages.push(
+                result.ignored.length + ' files ignored'
+            );
+        }
+
+        if (result.missing.length) {
+            messages.push(
+                result.missing.length + ' artwork files missing'
+            );
+        }
+
+        if (result.failed.length) {
+            messages.push(
+                result.failed.length + ' artwork loading errors'
+            );
+        }
+
+        if (rejected.length) {
+            messages.push(
+                rejected.length + ' invalid files'
+            );
+        }
+
+        this.report(messages.join(' - '));
+
+        console.info('[Museum] Batch import completed', {
+            museum: museum?.name ?? null,
+            assets: this.editor.instances.length,
+            artworksLoaded: result.loaded,
+            ignoredFiles: result.ignored,
+            missingFiles: result.missing,
+            failedArtworks: result.failed,
+            invalidFiles: rejected
+        });
+
+        return result;
     }
 
     async importGLB(file) {
@@ -263,7 +568,7 @@ export class MuseumIO {
             });
 
             const atlas = TemplateAtlas.layout(
-                this.editor.markers.list()
+                this.editor.markers.listAtlas()
             );
 
             cache.output = this.output.buildOutput(
@@ -367,7 +672,7 @@ export class MuseumIO {
 
 
     exportTemplate() {
-        const markers = this.editor.markers.list();
+        const markers = this.editor.markers.listAtlas();
 
         if (!markers.length) {
             throw new Error('No templates or info markers in the scene');

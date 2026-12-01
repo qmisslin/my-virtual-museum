@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { LightmapBaker } from 'three-gpu-baker';
 import { GlassMaterial } from './glass.js';
+import { MarkerGeometry } from './marker-geometry.js';
 
 export class MuseumGeometry {
     static ATLAS_SIZE = 1024;
@@ -179,7 +180,12 @@ export class MuseumGeometry {
             for (const range of ranges) {
                 const sourceMaterial = materials[range.materialIndex];
 
-                if (!sourceMaterial) continue;
+                if (
+                    !sourceMaterial ||
+                    MarkerGeometry.type(sourceMaterial) === 'artwork'
+                ) {
+                    continue;
+                }
 
                 const start = Math.max(
                     range.start,

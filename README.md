@@ -21,7 +21,9 @@ Un éditeur et un moteur de visualisation de musées virtuels 3D open source bas
 - Compression automatique des textures en WebP.
 - Export des instances via l'extension `EXT_mesh_gpu_instancing`.
 - Atlas SVG commun aux templates et aux panneaux d'information.
-- Importation et positionnement d'œuvres GLB externes.
+- Chargement d'œuvres GLB externes sur des quads d'ancrage utilisant le matériau artwork.
+- Parentage automatique des œuvres à leur asset support.
+- Nommage des templates et des infos indépendamment des œuvres.
 
 ### Player
 

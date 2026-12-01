@@ -5,13 +5,26 @@ export class MarkerGeometry {
 
     static type(material) {
         const name = (material?.name || '').trim().toLowerCase();
-        const match = /^(template|info)(?:\.|$)/.exec(name);
+        const match = /^(template|info|artwork)(?:\.|$)/.exec(name);
 
         return match?.[1] ?? null;
     }
 
     static prepareMaterial(material) {
-        if (this.type(material) !== 'template') return material;
+        const type = this.type(material);
+
+        if (type === 'artwork') {
+            material.visible = false;
+            material.transparent = true;
+            material.opacity = 0;
+            material.depthWrite = false;
+            material.colorWrite = false;
+            material.needsUpdate = true;
+
+            return material;
+        }
+
+        if (type !== 'template') return material;
 
         if (!material.isMeshStandardMaterial) {
             const original = material;

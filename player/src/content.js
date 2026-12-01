@@ -71,6 +71,7 @@ export class MuseumContent {
     collect(model) {
         const templates = [];
         const infos = new Map();
+        const artworks = new Map();
 
         let manifest = null;
 
@@ -102,32 +103,47 @@ export class MuseumContent {
 
         for (const instance of manifest?.instances ?? []) {
             for (const marker of instance.markers ?? []) {
-                if (marker.type !== 'info') continue;
-
                 const id = marker.id ??
                     instance.instanceId + '/' + marker.key;
 
-                infos.set(id, marker);
+                if (marker.type === 'info') {
+                    infos.set(id, marker);
+                }
+
+                if (
+                    marker.type === 'artwork' &&
+                    marker.artwork?.filename
+                ) {
+                    artworks.set(id, {
+                        id,
+                        marker,
+                        instance,
+                        data: marker.artwork
+                    });
+                }
             }
         }
 
-        const artworks = [];
+        // Preserve compatibility with museums exported before version 6.
 
-        for (const [id, marker] of infos) {
-            if (!marker.artwork?.filename) continue;
+        if ((manifest?.version ?? 0) < 6) {
+            for (const [id, marker] of infos) {
+                if (!marker.artwork?.filename) continue;
 
-            artworks.push({
-                id,
-                marker,
-                data: marker.artwork
-            });
+                artworks.set(id, {
+                    id,
+                    marker,
+                    instance: null,
+                    data: marker.artwork
+                });
+            }
         }
 
         return {
             manifest,
             templates,
             infos: [...infos.values()],
-            artworks,
+            artworks: [...artworks.values()],
             atlasTexture: null
         };
     }
@@ -427,7 +443,8 @@ export class MuseumContent {
 
         root.userData.museumArtwork = {
             markerId: entry.id,
-            name: entry.marker.name ?? '',
+            name: entry.marker.name || data.filename,
+            instanceId: entry.instance?.instanceId ?? null,
             filename: data.filename
         };
 
@@ -435,13 +452,13 @@ export class MuseumContent {
             root.position.fromArray(data.position);
         }
 
-        if (this.isVector(data.quaternion, 4)) {
+        if (!entry.instance && this.isVector(data.quaternion, 4)) {
             root.quaternion.fromArray(
                 data.quaternion
             ).normalize();
         }
 
-        if (this.isVector(data.scale, 3)) {
+        if (!entry.instance && this.isVector(data.scale, 3)) {
             root.scale.fromArray(data.scale);
         }
 
@@ -468,6 +485,41 @@ export class MuseumContent {
         });
 
         root.updateMatrixWorld(true);
+    }
+
+    createArtworkParent(instance) {
+        const parent = new THREE.Group();
+
+        parent.name =
+            instance.assetId + '/Artworks';
+
+        parent.userData.assetId =
+            instance.assetId;
+
+        parent.userData.instanceId =
+            instance.instanceId;
+
+        parent.userData.isMuseumArtworkParent = true;
+
+        if (this.isVector(instance.position, 3)) {
+            parent.position.fromArray(
+                instance.position
+            );
+        }
+
+        if (this.isVector(instance.quaternion, 4)) {
+            parent.quaternion.fromArray(
+                instance.quaternion
+            ).normalize();
+        }
+
+        if (this.isVector(instance.scale, 3)) {
+            parent.scale.fromArray(
+                instance.scale
+            );
+        }
+
+        return parent;
     }
 
     async loadArtworks(model, entries, assetsBase, environment) {
@@ -505,7 +557,7 @@ export class MuseumContent {
                         environment
                     );
 
-                    return root;
+                    return { root, entry };
                 } catch (error) {
                     console.warn(
                         '[Museum] Artwork unavailable:',
@@ -518,15 +570,41 @@ export class MuseumContent {
             })
         );
 
-        const artworks = loaded.filter(Boolean);
+        const results = loaded.filter(Boolean);
+
+        const artworks = results.map(
+            result => result.root
+        );
 
         const group = new THREE.Group();
 
         group.name = 'MuseumArtworks';
         group.userData.isMuseumArtworkGroup = true;
 
-        for (const artwork of artworks) {
-            group.add(artwork);
+        const parents = new Map();
+
+        for (const { root, entry } of results) {
+            if (!entry.instance) {
+                group.add(root);
+                continue;
+            }
+
+            const instance = entry.instance;
+
+            const key =
+                instance.instanceId ?? instance;
+
+            let parent = parents.get(key);
+
+            if (!parent) {
+                parent = this.createArtworkParent(instance);
+
+                parents.set(key, parent);
+
+                group.add(parent);
+            }
+
+            parent.add(root);
         }
 
         if (artworks.length) {

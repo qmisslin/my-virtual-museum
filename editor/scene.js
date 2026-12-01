@@ -3,7 +3,6 @@ import { EditorSelection } from './selection.js';
 import { EditorFilters } from './filters.js';
 import { EditorMarkers } from './markers.js';
 import { EditorArtworks } from './artworks.js';
-import { MarkerDialog } from './marker-dialog.js';
 
 export class MuseumScene {
     static GRID_SIZE = 1;
@@ -43,7 +42,6 @@ export class MuseumScene {
         this.selection = new EditorSelection(this);
         this.markers = new EditorMarkers(this);
         this.artworks = new EditorArtworks(this);
-        this.markerDialog = new MarkerDialog(this);
         this.attachEvents();
         this.resize();
         this.animate();
@@ -136,31 +134,60 @@ export class MuseumScene {
 
         this.raycaster.setFromCamera(this.pointer, this.camera);
 
-        const roots = [...this.instances, ...this.artworks.roots]
-            .filter(root => this.filters.isSelectable(root));
+        const roots = this.instances.filter(
+            root => this.filters.isSelectable(root)
+        );
 
-        const intersections = this.raycaster.intersectObjects(roots, true);
+        const assetRoots = new Set(roots);
+
+        const artworkRoots = new Set(
+            this.artworks.roots
+        );
+
+        const intersections =
+            this.raycaster.intersectObjects(roots, true);
 
         for (const hit of intersections) {
             const material = Array.isArray(hit.object.material)
                 ? hit.object.material[hit.face?.materialIndex ?? 0]
                 : hit.object.material;
 
-            if (!material?.visible || material.opacity === 0) continue;
+            if (!material?.visible || material.opacity === 0) {
+                continue;
+            }
 
             let parent = hit.object;
-            let visible = true;
+            let target = null;
 
-            while (parent && !roots.includes(parent)) {
-                if (!parent.visible || parent.userData.isLightPath) {
-                    visible = false;
+            while (parent) {
+                if (
+                    !parent.visible ||
+                    parent.userData.isLightPath
+                ) {
+                    target = null;
+                    break;
+                }
+
+                if (artworkRoots.has(parent)) {
+                    if (!this.filters.isSelectable(parent)) {
+                        target = null;
+                        break;
+                    }
+
+                    target = parent;
+                }
+
+                if (assetRoots.has(parent)) {
+                    target ??= parent;
                     break;
                 }
 
                 parent = parent.parent;
             }
 
-            if (visible && parent) return parent;
+            if (target) {
+                return target;
+            }
         }
 
         return null;

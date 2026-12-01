@@ -268,8 +268,7 @@ button.danger {
 }
 
 #selection-panel button[hidden],
-#marker-layer [hidden],
-#marker-dialog [hidden] {
+#marker-layer [hidden] {
     display: none !important;
 }
 
@@ -298,66 +297,6 @@ button.danger {
 
 .marker-label:hover {
     background: transparent;
-}
-
-#marker-dialog {
-    width: min(420px, calc(100vw - 32px));
-    padding: 20px;
-    color: inherit;
-    border: 1px solid #d4dbe2;
-    border-radius: 14px;
-    background: #fff;
-    box-shadow: 0 8px 40px rgb(22 31 42 / 20%);
-}
-
-#marker-dialog::backdrop {
-    background: rgb(20 30 40 / 25%);
-}
-
-#marker-form,
-#marker-info-fields {
-    display: flex;
-    flex-direction: column;
-    gap: 9px;
-}
-
-#marker-title {
-    margin-bottom: 6px;
-    font-size: 16px;
-}
-
-#marker-dialog input[type="text"] {
-    width: 100%;
-    padding: 9px;
-    font: inherit;
-    color: inherit;
-    border: 1px solid #d4dbe2;
-    border-radius: 8px;
-    background: #fafbfd;
-}
-
-.dialog-actions {
-    display: flex;
-    gap: 7px;
-}
-
-.dialog-footer {
-    justify-content: flex-end;
-    margin-top: 6px;
-}
-
-#artwork-filename {
-    overflow-wrap: anywhere;
-    color: #657381;
-    font-size: 12px;
-}
-
-#marker-error {
-    color: #a33c43;
-}
-
-#marker-error:empty {
-    display: none;
 }
 
 #editor.busy #marker-layer button,
@@ -441,4 +380,34 @@ button.danger {
 
 #category-filters button[aria-pressed="false"]:hover {
     opacity: 1;
+}
+
+
+#marker-layer .artwork-slot {
+    width: 22px;
+    height: 22px;
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    padding: 0;
+
+    border: 0;
+    border-radius: 50%;
+
+    background: #fff;
+    color: #000;
+
+    font-size: 17px;
+    font-weight: 500;
+    line-height: 1;
+
+    cursor: pointer;
+}
+
+#marker-layer .artwork-slot:hover,
+#marker-layer .artwork-slot:active {
+    background: #394e63;
+    color: #fff;
 }

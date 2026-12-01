@@ -24,7 +24,12 @@ export class EditorMarkers {
 
         for (const instance of instances) {
             for (const marker of instance.markers ?? []) {
-                this.reservedNames.add(marker.name);
+                if (
+                    marker.type !== 'artwork' &&
+                    typeof marker.name === 'string'
+                ) {
+                    this.reservedNames.add(marker.name);
+                }
             }
         }
     }
@@ -37,6 +42,8 @@ export class EditorMarkers {
 
     isNameAvailable(name, current = null) {
         for (const marker of this.records.values()) {
+            if (marker.type === 'artwork') continue;
+
             if (marker !== current && marker.name === name) {
                 return false;
             }
@@ -67,32 +74,59 @@ export class EditorMarkers {
             saved.map(record => [record.key, record])
         );
 
+        const slots = markers.filter(
+            marker => marker.type === 'artwork'
+        );
+
+        const legacyArtworks = saved.filter(
+            record =>
+                record.type === 'info' &&
+                record.artwork?.filename
+        );
+
+        const migrateLegacy =
+            slots.length === 1 &&
+            legacyArtworks.length === 1 &&
+            !saved.some(record => record.type === 'artwork');
+
+        if (legacyArtworks.length && !migrateLegacy) {
+            console.warn(
+                '[Museum] Legacy artwork references require manual reassociation:',
+                root.name,
+                legacyArtworks.map(record => record.artwork.filename)
+            );
+        }
+
         this.byRoot.set(root, new Map());
 
         for (const marker of markers) {
             const previous = savedRecords.get(marker.key);
 
-            marker.id = root.userData.instanceId + '/' + marker.key;
+            marker.id =
+                root.userData.instanceId + '/' + marker.key;
 
-            marker.name = previous?.name || this.nextName(marker.type);
+            if (marker.type === 'artwork') {
+                const filename =
+                    previous?.artwork?.filename ??
+                    (
+                        migrateLegacy
+                            ? legacyArtworks[0].artwork.filename
+                            : null
+                    );
 
-            if (!this.isNameAvailable(marker.name)) {
-                marker.name = this.nextName(marker.type);
+                marker.artwork = filename
+                    ? { filename }
+                    : null;
+            } else {
+                marker.name =
+                    previous?.name || this.nextName(marker.type);
+
+                if (!this.isNameAvailable(marker.name)) {
+                    marker.name = this.nextName(marker.type);
+                }
             }
 
-            marker.artwork = previous?.artwork
-                ? structuredClone(previous.artwork)
-                : null;
-
-            marker.element = document.createElement('button');
-            marker.element.type = 'button';
-            marker.element.className = 'marker-label';
-            marker.element.textContent = marker.name;
-
-            marker.element.addEventListener('click', event => {
-                event.stopPropagation();
-                this.editor.markerDialog.open(marker);
-            });
+            marker.element = this.createButton(marker);
 
             this.records.set(marker.id, marker);
             this.byRoot.get(root).set(marker.key, marker);
@@ -109,13 +143,75 @@ export class EditorMarkers {
         }
     }
 
+    createButton(marker) {
+        const button = document.createElement('button');
+
+        button.type = 'button';
+        button.className = 'marker-label';
+
+        if (marker.type === 'artwork') {
+            button.classList.add('artwork-slot');
+            button.textContent = '+';
+
+            button.setAttribute(
+                'aria-label',
+                'Load artwork GLB'
+            );
+        } else {
+            button.textContent = marker.name;
+        }
+
+        button.addEventListener('click', event => {
+            event.stopPropagation();
+
+            if (
+                document.getElementById('editor')
+                    .classList.contains('busy')
+            ) {
+                return;
+            }
+
+            this.editor.pointerDown = null;
+            this.editor.selection.hover(null);
+
+            if (marker.type === 'artwork') {
+                this.editor.artworks.chooseFile(marker);
+            } else {
+                this.promptName(marker);
+            }
+        });
+
+        return button;
+    }
+
+    promptName(marker) {
+        const label = marker.type === 'template'
+            ? 'Template name'
+            : 'Info name';
+
+        const value = window.prompt(
+            label,
+            marker.name
+        );
+
+        if (value === null) return;
+
+        try {
+            this.rename(marker, value);
+        } catch (error) {
+            window.alert(error.message);
+        }
+    }
+
     detach(root) {
         const markers = this.byRoot.get(root);
 
         if (!markers) return;
 
         for (const marker of markers.values()) {
-            this.editor.artworks.remove(marker, false);
+            if (marker.type === 'artwork') {
+                this.editor.artworks.remove(marker, false);
+            }
 
             marker.element.remove();
 
@@ -140,7 +236,17 @@ export class EditorMarkers {
         );
     }
 
+    listAtlas() {
+        return this.list().filter(
+            marker =>
+                marker.type === 'template' ||
+                marker.type === 'info'
+        );
+    }
+
     rename(marker, name) {
+        if (marker.type === 'artwork') return;
+
         const normalized = name.trim();
 
         if (!normalized) {
@@ -148,8 +254,12 @@ export class EditorMarkers {
         }
 
         if (!this.isNameAvailable(normalized, marker)) {
-            throw new Error('Marker name already exists: ' + normalized);
+            throw new Error(
+                'Marker name already exists: ' + normalized
+            );
         }
+
+        if (marker.name === normalized) return;
 
         marker.name = normalized;
         marker.element.textContent = normalized;
@@ -161,13 +271,17 @@ export class EditorMarkers {
         const record = {
             id: marker.id,
             key: marker.key,
-            type: marker.type,
-            name: marker.name
+            type: marker.type
         };
 
-        if (marker.type === 'info') {
-            record.artwork = this.editor.artworks.serialize(marker);
+        if (marker.type === 'artwork') {
+            record.artwork =
+                this.editor.artworks.serialize(marker);
+
+            return record;
         }
+
+        record.name = marker.name;
 
         const rectangle = atlas?.get(marker.id);
 
@@ -193,14 +307,27 @@ export class EditorMarkers {
         );
     }
 
+    isEnabled(marker) {
+        if (!marker.root.visible) return false;
+
+        if (marker.type === 'artwork') {
+            return (
+                this.editor.filters.artworksVisible &&
+                !this.editor.artworks.objects.has(marker.id)
+            );
+        }
+
+        return Boolean(
+            this.editor.filters.markerVisibility[marker.type]
+        );
+    }
+
     update() {
         const rect = this.editor.canvas.getBoundingClientRect();
         const camera = this.editor.camera;
 
         for (const marker of this.records.values()) {
-            const enabled = this.editor.filters.markerVisibility[marker.type];
-
-            if (!enabled || !marker.root.visible) {
+            if (!this.isEnabled(marker)) {
                 marker.element.hidden = true;
                 continue;
             }
@@ -223,8 +350,19 @@ export class EditorMarkers {
 
             if (!visible) continue;
 
-            const x = rect.left + (this.point.x + 1) * rect.width / 2;
-            const y = rect.top + (1 - this.point.y) * rect.height / 2;
+            if (marker.type === 'artwork') {
+                marker.element.title = marker.artwork?.filename
+                    ? 'Load ' + marker.artwork.filename
+                    : 'Load artwork';
+            }
+
+            const x =
+                rect.left +
+                (this.point.x + 1) * rect.width / 2;
+
+            const y =
+                rect.top +
+                (1 - this.point.y) * rect.height / 2;
 
             marker.element.style.left = x + 'px';
             marker.element.style.top = y + 'px';

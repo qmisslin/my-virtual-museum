@@ -43,6 +43,11 @@ export class TemplateAtlas {
     }
 
     static layout(markers) {
+        markers = markers.filter(
+            marker =>
+                marker.type === 'template' ||
+                marker.type === 'info'
+        );
         if (!markers.length) return new Map();
 
         const entries = markers.map(marker => ({

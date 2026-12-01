@@ -5,67 +5,139 @@ export class EditorArtworks {
     constructor(editor) {
         this.editor = editor;
         this.loader = new GLTFLoader();
+
         this.objects = new Map();
+
+        this.pendingMarker = null;
+
+        this.runOperation = operation => operation();
+
+        this.fileInput =
+            document.getElementById('artwork-file');
+
+        this.fileInput.addEventListener('change', () => {
+            this.onFileSelected();
+        });
+
+        this.fileInput.addEventListener('cancel', () => {
+            this.pendingMarker = null;
+            this.fileInput.value = '';
+        });
     }
 
     get roots() {
         return [...this.objects.values()];
     }
 
+    getLocalPosition(marker) {
+        const point = marker.center.clone();
+
+        marker.node.localToWorld(point);
+
+        return marker.root.worldToLocal(point);
+    }
+
     serialize(marker) {
+        if (marker.type !== 'artwork') return null;
+
         const root = this.objects.get(marker.id);
 
-        if (!root) {
-            if (!marker.artwork) return null;
+        const filename =
+            root?.userData.filename ??
+            marker.artwork?.filename;
 
-            return {
-                ...structuredClone(marker.artwork),
-                name: marker.name
-            };
-        }
+        if (!filename) return null;
 
         return {
-            name: marker.name,
-            filename: root.userData.filename,
-            position: root.position.toArray(),
-            quaternion: root.quaternion.toArray(),
-            scale: root.scale.toArray()
+            filename,
+            position: this.getLocalPosition(marker).toArray()
         };
     }
 
-    async load(marker, file) {
-        if (marker.type !== 'info') {
-            throw new Error('Artworks require an info marker');
+    chooseFile(marker) {
+        if (marker.type !== 'artwork') return;
+
+        if (this.objects.has(marker.id)) return;
+
+        if (!this.editor.filters.artworksVisible) return;
+
+        if (!this.editor.filters.isSelectable(marker.root)) {
+            return;
+        }
+
+        this.pendingMarker = marker;
+
+        this.fileInput.value = '';
+        this.fileInput.click();
+    }
+
+    async onFileSelected() {
+        const marker = this.pendingMarker;
+        const file = this.fileInput.files?.[0];
+
+        this.pendingMarker = null;
+        this.fileInput.value = '';
+
+        if (!marker || !file) return;
+
+        try {
+            await this.runOperation(async () => {
+                await this.load(marker, file);
+            });
+        } catch (error) {
+            console.error('[Museum] Artwork loading failed:', error);
+        }
+    }
+
+    async load(marker, file, select = true) {
+        if (marker.type !== 'artwork') {
+            throw new Error('Expected an artwork marker');
         }
 
         if (!/\.glb$/i.test(file.name)) {
             throw new Error('Expected a GLB file');
         }
 
-        const previous = this.serialize(marker);
+        if (
+            this.editor.markers.records.get(marker.id) !== marker
+        ) {
+            return null;
+        }
 
         const gltf = await this.loader.parseAsync(
             await file.arrayBuffer(),
             ''
         );
 
+        // The support may have been removed during asynchronous loading.
+
+        if (
+            this.editor.markers.records.get(marker.id) !== marker ||
+            !this.editor.instances.includes(marker.root)
+        ) {
+            this.disposeObject(gltf.scene);
+
+            return null;
+        }
+
         const root = new THREE.Group();
 
-        root.name = marker.name;
+        root.name = file.name;
+
         root.userData.isMuseumArtwork = true;
         root.userData.markerId = marker.id;
         root.userData.filename = file.name;
 
-        root.add(gltf.scene);
+        root.position.copy(
+            this.getLocalPosition(marker)
+        );
 
-        if (previous) {
-            root.position.fromArray(previous.position);
-            root.quaternion.fromArray(previous.quaternion);
-            root.scale.fromArray(previous.scale);
-        } else {
-            root.position.copy(marker.center);
-            marker.node.localToWorld(root.position);
-        }
+        // Preserve the GLB's native orientation and scale.
+
+        root.quaternion.identity();
+        root.scale.setScalar(1);
+
+        root.add(gltf.scene);
 
         root.traverse(node => {
             if (node.isLight) {
@@ -82,12 +154,23 @@ export class EditorArtworks {
 
         root.visible = this.editor.filters.artworksVisible;
 
-        this.editor.root.add(root);
+        // Parent the artwork directly to its support.
+
+        marker.root.add(root);
+
+        root.updateWorldMatrix(true, true);
+
         this.objects.set(marker.id, root);
 
-        marker.artwork = this.serialize(marker);
+        marker.artwork = {
+            filename: file.name
+        };
 
-        this.editor.setSelection(root);
+        marker.element.hidden = true;
+
+        if (select) {
+            this.editor.setSelection(root);
+        }
         this.editor.changed();
 
         return root;
@@ -113,11 +196,17 @@ export class EditorArtworks {
             root.userData.markerId
         );
 
-        if (marker) this.remove(marker);
+        if (marker) {
+            this.remove(marker);
+        }
     }
 
     remove(marker, notify = true) {
         const root = this.objects.get(marker.id);
+
+        if (this.pendingMarker === marker) {
+            this.pendingMarker = null;
+        }
 
         if (root) {
             if (this.editor.selected === root) {
@@ -127,6 +216,7 @@ export class EditorArtworks {
             root.removeFromParent();
 
             this.objects.delete(marker.id);
+
             this.disposeObject(root);
 
             this.editor.selection.hover(null);
@@ -134,16 +224,23 @@ export class EditorArtworks {
 
         marker.artwork = null;
 
-        if (notify) this.editor.changed();
+        if (notify) {
+            this.editor.changed();
+        }
     }
 
     disposeObject(root) {
         const geometries = new Set();
         const materials = new Set();
         const textures = new Set();
+        const skeletons = new Set();
 
         root.traverse(node => {
             node.shadow?.dispose();
+
+            if (node.isSkinnedMesh && node.skeleton) {
+                skeletons.add(node.skeleton);
+            }
 
             if (node.isInstancedMesh) {
                 node.dispose();
@@ -166,6 +263,7 @@ export class EditorArtworks {
             }
         });
 
+        for (const skeleton of skeletons) skeleton.dispose();
         for (const geometry of geometries) geometry.dispose();
         for (const material of materials) material.dispose();
         for (const texture of textures) texture.dispose();

@@ -94,7 +94,7 @@ export class AtlasRenderer {
             if (!this.editor.filters.isExportVisible(instance)) continue;
 
             // Collect every museum light regardless of editor selection.
-            instance.traverse((node) => {
+            this.editor.filters.traverseMuseum(instance, (node) => {
                 if (node.isSpotLight && node.userData.isMuseumSpot) {
                     spots.push({
                         light: node,

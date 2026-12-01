@@ -32,6 +32,9 @@ export class MuseumApp {
                 message => this.setStatus(message)
             );
 
+            this.editor.artworks.runOperation =
+                operation => this.runOperation(operation);
+
             this.library = new EditorLibrary(this.editor, this.assets);
 
             this.bindUI();
@@ -52,13 +55,17 @@ export class MuseumApp {
         });
 
         this.fileInput.addEventListener('change', async () => {
-            const file = this.fileInput.files?.[0];
-
-            if (file) {
-                await this.runOperation(() => this.io.importGLB(file));
-            }
+            const files = Array.from(
+                this.fileInput.files ?? []
+            );
 
             this.fileInput.value = '';
+
+            if (!files.length) return;
+
+            await this.runOperation(
+                () => this.io.importFiles(files)
+            );
         });
 
         document.getElementById('export-glb').addEventListener('click', () => {
@@ -75,7 +82,7 @@ export class MuseumApp {
         });
 
         window.addEventListener('keydown', event => {
-            if (this.busy || event.repeat || this.editor.markerDialog.dialog.open) return;
+            if (this.busy || event.repeat) return;
 
             if (
                 event.target instanceof HTMLInputElement ||

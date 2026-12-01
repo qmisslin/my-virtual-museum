@@ -77,12 +77,23 @@ export class EditorFilters {
     }
 
     isSelectable(root) {
-        if (root.userData.isMuseumArtwork) {
-            return root.visible && this.artworksVisible;
+        if (!root) return false;
+
+        let parent = root;
+
+        while (parent) {
+            if (!parent.visible) return false;
+
+            parent = parent.parent;
         }
 
-        return root.visible &&
-            this.isCategoryEnabled(this.getCategory(root));
+        if (root.userData.isMuseumArtwork) {
+            return this.artworksVisible;
+        }
+
+        return this.isCategoryEnabled(
+            this.getCategory(root)
+        );
     }
 
     getMaterial(node) {
@@ -97,14 +108,40 @@ export class EditorFilters {
         return this.hidden.get(root) ?? root.visible;
     }
 
-    traverseExport(root, callback) {
-        if (!this.isExportVisible(root)) return;
-
-        callback(root);
-
-        for (const child of root.children) {
-            child.traverseVisible(callback);
+    traverseMuseum(root, callback, visibleOnly = false) {
+        if (!root || root.userData.isMuseumArtwork) {
+            return;
         }
+
+        if (visibleOnly && !this.isExportVisible(root)) {
+            return;
+        }
+
+        const visit = node => {
+            if (node.userData.isMuseumArtwork) {
+                return;
+            }
+
+            if (
+                visibleOnly &&
+                node !== root &&
+                !node.visible
+            ) {
+                return;
+            }
+
+            callback(node);
+
+            for (const child of node.children) {
+                visit(child);
+            }
+        };
+
+        visit(root);
+    }
+
+    traverseExport(root, callback) {
+        this.traverseMuseum(root, callback, true);
     }
 
     hide(root) {

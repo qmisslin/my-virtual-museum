@@ -14,7 +14,6 @@ export class EditorSelection {
         this.editor = editor;
         this.object = null;
         this.dragging = false;
-        this.dragScale = null;
 
         this.toolbar = document.getElementById('selection-panel');
 
@@ -40,10 +39,6 @@ export class EditorSelection {
         this.gizmo.addEventListener('dragging-changed', event => {
             this.dragging = event.value;
 
-            this.dragScale = event.value && this.object
-                ? this.object.scale.clone()
-                : null;
-
             if (!event.value) {
                 editor.edgePointer = null;
             }
@@ -51,27 +46,23 @@ export class EditorSelection {
 
 
         this.gizmo.addEventListener('objectChange', () => {
-            if (!this.object) return;
-
-            if (this.object.userData.isMuseumArtwork) {
-                if (this.gizmo.mode === 'scale') {
-                    this.enforceUniformScale();
-                }
-            } else {
-                this.object.position.x = Math.round(this.object.position.x);
-                this.object.position.y = 0;
-                this.object.position.z = Math.round(this.object.position.z);
+            if (
+                !this.object ||
+                this.object.userData.isMuseumArtwork
+            ) {
+                return;
             }
+
+            this.object.position.x =
+                Math.round(this.object.position.x);
+
+            this.object.position.y = 0;
+
+            this.object.position.z =
+                Math.round(this.object.position.z);
 
             editor.changed();
         });
-
-        for (const mode of ['translate', 'rotate', 'scale']) {
-            document.getElementById('gizmo-' + mode).addEventListener(
-                'click',
-                () => this.setMode(mode)
-            );
-        }
 
         document.getElementById('rotate-cw').addEventListener('click', () => this.rotate(true));
         document.getElementById('rotate-ccw').addEventListener('click', () => this.rotate(false));
@@ -112,20 +103,25 @@ export class EditorSelection {
         this.gizmo.detach();
 
 
-        const artwork = Boolean(this.object?.userData.isMuseumArtwork);
+        const artwork =
+            Boolean(this.object?.userData.isMuseumArtwork);
 
         this.gizmo.setMode('translate');
-        this.gizmo.setSpace(artwork ? 'local' : 'world');
+        this.gizmo.setSpace('world');
+
         this.gizmo.showX = true;
-        this.gizmo.showY = artwork;
+        this.gizmo.showY = false;
         this.gizmo.showZ = true;
 
-        if (this.object) {
+        this.gizmo.enabled = Boolean(
+            this.object && !artwork
+        );
+
+        if (this.object && !artwork) {
             this.gizmo.attach(this.object);
         }
 
         this.updateButtons();
-
 
         this.toolbar.hidden = !this.object;
 
@@ -133,53 +129,15 @@ export class EditorSelection {
     }
 
 
-    setMode(mode) {
-        if (!this.object?.userData.isMuseumArtwork || this.dragging) return;
-
-        this.gizmo.setMode(mode);
-        this.gizmo.setSpace('local');
-
-        this.updateButtons();
-    }
-
-    enforceUniformScale() {
-        if (!this.object || !this.dragScale) return;
-
-        const scale = this.object.scale;
-        const original = this.dragScale;
-        const axis = this.gizmo.axis;
-
-        let component;
-
-        if (['X', 'Y', 'Z'].includes(axis)) {
-            component = axis.toLowerCase();
-        } else {
-            component = ['x', 'y', 'z'].reduce((a, b) => {
-                const deltaA = Math.abs(scale[a] / original[a] - 1);
-                const deltaB = Math.abs(scale[b] / original[b] - 1);
-
-                return deltaA >= deltaB ? a : b;
-            });
-        }
-
-        const factor = scale[component] / original[component];
-        const value = Math.max(0.001, original.x * factor);
-
-        scale.setScalar(value);
-    }
-
     updateButtons() {
-        const artwork = Boolean(this.object?.userData.isMuseumArtwork);
+        const artwork =
+            Boolean(this.object?.userData.isMuseumArtwork);
 
-        document.getElementById('rotate-ccw').hidden = artwork;
-        document.getElementById('rotate-cw').hidden = artwork;
+        document.getElementById('rotate-ccw').hidden =
+            artwork;
 
-        for (const mode of ['translate', 'rotate', 'scale']) {
-            const button = document.getElementById('gizmo-' + mode);
-
-            button.hidden = !artwork;
-            button.classList.toggle('active', this.gizmo.mode === mode);
-        }
+        document.getElementById('rotate-cw').hidden =
+            artwork;
     }
 
     updateLights() {
@@ -187,7 +145,7 @@ export class EditorSelection {
         let count = 0;
 
         for (const instance of this.editor.instances) {
-            instance.traverse(node => {
+            this.editor.filters.traverseMuseum(instance, node => {
                 if (!node.isSpotLight || !node.userData.isMuseumSpot) return;
 
                 const enabled = instance === this.object &&

@@ -2,12 +2,15 @@ import * as THREE from 'three';
 import { AtlasRenderer } from './render.js';
 import { AmbientOcclusionBaker } from './ao.js';
 import { BakeMaterialPolicy } from './bake-material-policy.js';
+import { LightmapCoverage } from './lightmap-coverage.js';
 import { GrayscalePNG } from './grayscale-png.js';
 
 export class LightmapRenderer extends AtlasRenderer {
     static LIGHTMAP_RANGE = 8;
     static LIGHT_RADIUS = 5;
     static MAX_LIGHTS = 8;
+
+    static SUPERSAMPLING_FACTORS = [1, 2, 4];
 
     syncRenderer() {
         super.syncRenderer();
@@ -311,6 +314,183 @@ export class LightmapRenderer extends AtlasRenderer {
         return texture;
     }
 
+    getSupersamplingFactors(size) {
+        const maximum =
+            this.renderer.capabilities.maxTextureSize;
+
+        return LightmapRenderer.SUPERSAMPLING_FACTORS
+            .filter(factor => size * factor <= maximum);
+    }
+
+    rasterizePage(
+        page,
+        context,
+        size,
+        shadowTarget,
+        camera,
+        factor
+    ) {
+        const resolution = size * factor;
+
+        const target = this.createTarget(
+            resolution,
+            resolution,
+            THREE.UnsignedByteType
+        );
+
+        try {
+            this.renderer.setRenderTarget(target);
+
+            this.renderer.clear(true, true, true);
+
+            for (const placement of page.placements) {
+                this.rasterizePlacement(
+                    placement,
+                    context,
+                    target,
+                    shadowTarget,
+                    camera
+                );
+            }
+
+            const raw = this.read(
+                target,
+                resolution,
+                resolution
+            );
+
+            return LightmapCoverage.resolve(
+                raw,
+                size,
+                factor
+            );
+        } finally {
+            this.renderer.setRenderTarget(null);
+
+            target.dispose();
+        }
+    }
+
+    bakePage(
+        page,
+        context,
+        size,
+        padding,
+        shadowTarget,
+        camera,
+        report
+    ) {
+        const factors = this.getSupersamplingFactors(size);
+
+        if (!factors.length) {
+            throw new Error(
+                'Lightmap resolution exceeds GPU capabilities'
+            );
+        }
+
+        let best = null;
+
+        for (const factor of factors) {
+            report?.(
+                'Baking lightmap ' +
+                (page.index + 1) +
+                ' (' + factor + 'x supersampling)...'
+            );
+
+            const raw = this.rasterizePage(
+                page,
+                context,
+                size,
+                shadowTarget,
+                camera,
+                factor
+            );
+
+            // Preserve coverage until padding and validation
+            // have completed.
+
+            const pixels = this.pad(
+                raw,
+                size,
+                size,
+                padding
+            );
+
+            const coverage = LightmapCoverage.inspect(
+                page,
+                pixels,
+                size
+            );
+
+            LightmapCoverage.report(
+                page,
+                factor,
+                coverage
+            );
+
+            const score =
+                coverage.uncoveredSamples +
+                coverage.darkSamples;
+
+            if (
+                !best ||
+                score <= best.score
+            ) {
+                best = {
+                    pixels,
+                    coverage,
+                    factor,
+                    score
+                };
+            }
+
+            if (!coverage.needsRetry) {
+                break;
+            }
+
+            console.warn(
+                '[Museum] Lightmap requires additional sampling',
+                {
+                    page: page.index + 1,
+                    supersampling: factor,
+                    uncoveredSamples:
+                        coverage.uncoveredSamples,
+
+                    darkSamples:
+                        coverage.darkSamples
+                }
+            );
+        }
+
+        if (
+            best.coverage.needsRetry ||
+            best.coverage.degenerateTriangles > 0 ||
+            best.coverage.invalidTriangles > 0
+        ) {
+            console.warn(
+                '[Museum] Residual lightmap coverage issues',
+                {
+                    page: page.index + 1,
+                    supersampling: best.factor,
+
+                    uncoveredSamples:
+                        best.coverage.uncoveredSamples,
+
+                    darkSamples:
+                        best.coverage.darkSamples,
+
+                    degenerateTriangles:
+                        best.coverage.degenerateTriangles,
+
+                    invalidTriangles:
+                        best.coverage.invalidTriangles
+                }
+            );
+        }
+
+        return best.pixels;
+    }
+
     async generatePages(pages, size, padding, report) {
         if (!pages.length) return;
 
@@ -323,12 +503,6 @@ export class LightmapRenderer extends AtlasRenderer {
         camera.updateMatrixWorld(true);
 
         const context = this.createStage();
-
-        const target = this.createTarget(
-            size,
-            size,
-            THREE.UnsignedByteType
-        );
 
         const shadowTarget = this.createTarget(
             1,
@@ -352,30 +526,14 @@ export class LightmapRenderer extends AtlasRenderer {
                     `Baking lightmap ${page.index + 1}/${pages.length}...`
                 );
 
-                renderer.setRenderTarget(target);
-                renderer.clear(true, true, true);
-
-                for (const placement of page.placements) {
-                    this.rasterizePlacement(
-                        placement,
-                        context,
-                        target,
-                        shadowTarget,
-                        camera
-                    );
-                }
-
-                const raw = this.read(
-                    target,
+                const pixels = this.bakePage(
+                    page,
+                    context,
                     size,
-                    size
-                );
-
-                const pixels = this.pad(
-                    raw,
-                    size,
-                    size,
-                    padding
+                    padding,
+                    shadowTarget,
+                    camera,
+                    report
                 );
 
                 // Alpha is only used for coverage during baking.
@@ -402,7 +560,6 @@ export class LightmapRenderer extends AtlasRenderer {
             renderer.setRenderTarget(null);
             renderer.shadowMap.needsUpdate = false;
 
-            target.dispose();
             shadowTarget.dispose();
 
             for (const light of context.lights) {

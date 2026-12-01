@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BakeMaterialPolicy } from './bake-material-policy.js';
 
 export class AmbientOcclusionBaker {
     static ENABLED = true;
@@ -21,7 +22,13 @@ export class AmbientOcclusionBaker {
     }
 
     static isOccluder(material) {
-        if (!material || !material.visible) return false;
+        if (
+            !material ||
+            !material.visible ||
+            !BakeMaterialPolicy.usesAO(material)
+        ) {
+            return false;
+        }
 
         const name = (material.name || '').trim().toLowerCase();
 
@@ -371,7 +378,10 @@ export class AmbientOcclusionBaker {
     }
 
     apply(material) {
-        if (!material.isMeshStandardMaterial) {
+        if (
+            !material.isMeshStandardMaterial ||
+            !BakeMaterialPolicy.usesAO(material)
+        ) {
             return;
         }
 

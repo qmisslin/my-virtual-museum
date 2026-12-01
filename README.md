@@ -42,6 +42,30 @@ Un éditeur et un moteur de visualisation de musées virtuels 3D open source bas
 - Panneaux d'information 3D transparents avec apparition progressive.
 - Bibliothèques JavaScript indépendantes et minifiées.
 
+## Matériaux et exclusions du baking
+
+Les noms des matériaux peuvent contenir des suffixes permettant de désactiver certaines contributions au baking.
+
+| Suffixe | Comportement |
+|---|---|
+| `.no-ao` | Désactive la génération et la réception de l'ambient occlusion |
+| `.no-shadow` | Désactive la génération et la réception des ombres |
+
+Les suffixes sont séparés par des points, cumulables et insensibles à la casse.
+
+Exemples :
+
+- `rope.no-ao`
+- `metal.no-shadow`
+- `fabric.no-ao.no-shadow`
+- `fabric.no-shadow.no-ao`
+
+Les suffixes numériques automatiquement ajoutés par Blender, comme `.001`, sont également pris en charge.
+
+Aucun nom de matériau ne déclenche automatiquement une exclusion.
+
+Les exclusions affectent uniquement le baking. Les géométries, matériaux et textures restent exportés normalement.
+
 ## Architecture
 
 ```text

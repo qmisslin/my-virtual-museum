@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { AtlasRenderer } from './render.js';
 import { AmbientOcclusionBaker } from './ao.js';
+import { BakeMaterialPolicy } from './bake-material-policy.js';
 import { GrayscalePNG } from './grayscale-png.js';
 
 export class LightmapRenderer extends AtlasRenderer {
@@ -18,6 +19,7 @@ export class LightmapRenderer extends AtlasRenderer {
 
     createLightmapMaterial(source, placement) {
         const neutral = new THREE.MeshStandardMaterial({
+            name: source.name,
             color: 0xffffff,
             metalness: 0,
             roughness: 1,
@@ -193,7 +195,9 @@ export class LightmapRenderer extends AtlasRenderer {
                 mesh.updateMatrixWorld(true);
 
                 mesh.frustumCulled = false;
-                mesh.receiveShadow = part.receiveShadow;
+                mesh.receiveShadow =
+                    part.receiveShadow &&
+                    BakeMaterialPolicy.usesShadows(part.material);
 
                 bounds.union(
                     new THREE.Box3().setFromObject(mesh)

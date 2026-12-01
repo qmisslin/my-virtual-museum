@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BakeMaterialPolicy } from './bake-material-policy.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 export class AtlasRenderer {
@@ -76,7 +77,13 @@ export class AtlasRenderer {
         }
 
         const canCastShadow = (material) => {
-            if (!material) return false;
+            if (
+                !material ||
+                !material.visible ||
+                !BakeMaterialPolicy.usesShadows(material)
+            ) {
+                return false;
+            }
 
             const name = (material.name || '')
                 .trim()
@@ -442,7 +449,9 @@ export class AtlasRenderer {
                 mesh.matrix.copy(object.matrixWorld);
 
                 mesh.frustumCulled = false;
-                mesh.receiveShadow = object.receiveShadow;
+                mesh.receiveShadow =
+                    object.receiveShadow &&
+                    BakeMaterialPolicy.usesShadows(object.material);
 
                 group.meshes.push(mesh);
 

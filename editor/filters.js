@@ -87,6 +87,10 @@ export class EditorFilters {
             parent = parent.parent;
         }
 
+        if (root.userData.isMuseumStart) {
+            return true;
+        }
+
         if (root.userData.isMuseumArtwork) {
             return this.artworksVisible;
         }
@@ -109,7 +113,11 @@ export class EditorFilters {
     }
 
     traverseMuseum(root, callback, visibleOnly = false) {
-        if (!root || root.userData.isMuseumArtwork) {
+        if (
+            !root ||
+            root.userData.isMuseumArtwork ||
+            root.userData.isMuseumStart
+        ) {
             return;
         }
 
@@ -118,7 +126,10 @@ export class EditorFilters {
         }
 
         const visit = node => {
-            if (node.userData.isMuseumArtwork) {
+            if (
+                node.userData.isMuseumArtwork ||
+                node.userData.isMuseumStart
+            ) {
                 return;
             }
 

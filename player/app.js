@@ -142,6 +142,8 @@ export class MuseumPlayer {
                     `Loading museum... ${percentage}%`;
             });
 
+            this.resetPosition();
+
             this.loaded = true;
 
             this.status.textContent = 'Museum ready';
@@ -267,16 +269,25 @@ export class MuseumPlayer {
     }
 
     resetPosition() {
-        this.camera.position.fromArray(
-            MuseumPlayer.SPAWN_POSITION
-        );
+        const start = this.loader.start;
+
+        const position =
+            start?.position ??
+            MuseumPlayer.SPAWN_POSITION;
+
+        const yaw =
+            start?.yaw ??
+            MuseumPlayer.SPAWN_YAW;
+
+        this.camera.position.fromArray(position);
 
         this.camera.position.y =
-            MuseumPlayer.GROUND_LEVEL + MuseumPlayer.HEIGHT;
+            MuseumPlayer.GROUND_LEVEL +
+            MuseumPlayer.HEIGHT;
 
         this.camera.rotation.set(
             0,
-            MuseumPlayer.SPAWN_YAW,
+            yaw,
             0,
             'YXZ'
         );

@@ -27,6 +27,7 @@ export class MuseumLoader {
         this.model = null;
         this.environment = null;
         this.templateTexture = null;
+        this.start = null;
 
         this.environmentUrl = options.environmentUrl ?? null;
 
@@ -126,6 +127,10 @@ export class MuseumLoader {
         this.model = gltf.scene;
         this.templateTexture = content.atlasTexture;
 
+        this.start = this.readStart(
+            content.manifest?.start
+        );
+
         for (const material of materials) {
             this.configureMaterial(material);
         }
@@ -181,6 +186,33 @@ export class MuseumLoader {
         this.model.updateMatrixWorld(true);
 
         return this.model;
+    }
+
+    readStart(data) {
+        if (!data) return null;
+
+        if (
+            !Array.isArray(data.position) ||
+            data.position.length !== 3 ||
+            !data.position.every(Number.isFinite) ||
+            !Number.isFinite(data.yaw)
+        ) {
+            console.warn(
+                '[Museum] Invalid start metadata'
+            );
+
+            return null;
+        }
+
+        return {
+            position: [
+                data.position[0],
+                0,
+                data.position[2]
+            ],
+
+            yaw: data.yaw
+        };
     }
 
     getGlassType(material) {
@@ -864,6 +896,8 @@ export class MuseumLoader {
     disposeModel() {
         this.info.dispose();
         this.artworks = [];
+
+        this.start = null;
 
         if (!this.model) return;
 

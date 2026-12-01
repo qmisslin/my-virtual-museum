@@ -3,6 +3,7 @@ import { EditorSelection } from './selection.js';
 import { EditorFilters } from './filters.js';
 import { EditorMarkers } from './markers.js';
 import { EditorArtworks } from './artworks.js';
+import { EditorStart } from './start.js';
 
 export class MuseumScene {
     static GRID_SIZE = 1;
@@ -38,6 +39,10 @@ export class MuseumScene {
         this.placement = null;
         this.previousFrame = performance.now();
         this.initializeScene();
+
+        this.start = new EditorStart();
+
+        this.root.add(this.start);
         this.filters = new EditorFilters(this);
         this.selection = new EditorSelection(this);
         this.markers = new EditorMarkers(this);
@@ -134,7 +139,10 @@ export class MuseumScene {
 
         this.raycaster.setFromCamera(this.pointer, this.camera);
 
-        const roots = this.instances.filter(
+        const roots = [
+            ...this.instances,
+            this.start
+        ].filter(
             root => this.filters.isSelectable(root)
         );
 
@@ -300,6 +308,10 @@ export class MuseumScene {
     }
 
     remove(root) {
+        if (!root || root.userData.isMuseumStart) {
+            return;
+        }
+
         if (root.userData.isMuseumArtwork) {
             this.artworks.removeRoot(root);
             return;
@@ -345,6 +357,10 @@ export class MuseumScene {
         }
 
         this.markers.reset();
+
+        this.start.reset();
+
+        this.changed();
     }
 
 

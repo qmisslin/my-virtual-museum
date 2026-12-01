@@ -26,7 +26,9 @@ export class MuseumIO {
         return {
             format: 'my-virtual-museum',
 
-            version: 6,
+            version: 7,
+
+            start: this.editor.start.serialize(),
 
             templateAtlas: {
                 filename: 'template.svg',
@@ -419,6 +421,9 @@ export class MuseumIO {
 
 
         this.editor.clear();
+
+        this.editor.start.restore(manifest?.start);
+
         this.editor.markers.reserve(valid);
 
         for (const entry of valid) {

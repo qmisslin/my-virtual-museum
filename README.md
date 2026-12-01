@@ -24,6 +24,7 @@ Un éditeur et un moteur de visualisation de musées virtuels 3D open source bas
 - Chargement d'œuvres GLB externes sur des quads d'ancrage utilisant le matériau artwork.
 - Parentage automatique des œuvres à leur asset support.
 - Nommage des templates et des infos indépendamment des œuvres.
+- Définition du point de départ du joueur via un marqueur 3D permanent.
 
 ### Player
 
@@ -35,6 +36,7 @@ Un éditeur et un moteur de visualisation de musées virtuels 3D open source bas
 - Frustum culling individuel des instances.
 - Rendu sans éclairage dynamique ni post-processing.
 - Navigation à la première personne sur ordinateur et mobile.
+- Position et orientation initiales définies depuis l'éditeur.
 - Chargement automatique des œuvres externes.
 - Rasterisation haute définition de l'atlas SVG.
 - Panneaux d'information 3D transparents avec apparition progressive.
@@ -127,6 +129,23 @@ const loader = new MuseumLoader(renderer, scene, {
 
 const museum = await loader.load('./assets/museum.glb');
 ```
+
+### Point de départ du joueur
+
+Le point de départ est enregistré dans les métadonnées GLB du musée. Sa position et son orientation sont accessibles après le chargement :
+
+```javascript
+const start = loader.start;
+
+if (start) {
+    camera.position.fromArray(start.position);
+    camera.position.y += 1.65;
+    camera.rotation.set(0, start.yaw, 0, 'YXZ');
+    camera.updateMatrixWorld(true);
+}
+```
+
+La position correspond au niveau du sol et le yaw est exprimé en radians autour de l'axe Y.
 
 ### Optimisation de la visibilité
 

@@ -53,6 +53,14 @@ export class EditorSelection {
                 return;
             }
 
+            if (this.object.userData.isMuseumStart) {
+                this.object.position.y = 0;
+
+                editor.changed();
+
+                return;
+            }
+
             this.object.position.x =
                 Math.round(this.object.position.x);
 
@@ -63,6 +71,16 @@ export class EditorSelection {
 
             editor.changed();
         });
+
+        document.getElementById('start-translate')
+            .addEventListener('click', () => {
+                this.setStartMode('translate');
+            });
+
+        document.getElementById('start-rotate')
+            .addEventListener('click', () => {
+                this.setStartMode('rotate');
+            });
 
         document.getElementById('rotate-cw').addEventListener('click', () => this.rotate(true));
         document.getElementById('rotate-ccw').addEventListener('click', () => this.rotate(false));
@@ -129,15 +147,97 @@ export class EditorSelection {
     }
 
 
+    setStartMode(mode) {
+        if (
+            !this.object?.userData.isMuseumStart ||
+            this.dragging
+        ) {
+            return;
+        }
+
+        if (
+            mode !== 'translate' &&
+            mode !== 'rotate'
+        ) {
+            return;
+        }
+
+        const rotating = mode === 'rotate';
+
+        this.gizmo.detach();
+
+        this.gizmo.setMode(mode);
+        this.gizmo.setSpace('world');
+
+        this.gizmo.showX = !rotating;
+        this.gizmo.showY = rotating;
+        this.gizmo.showZ = !rotating;
+
+        this.gizmo.setTranslationSnap(null);
+        this.gizmo.setRotationSnap(null);
+
+        this.gizmo.attach(this.object);
+
+        this.updateButtons();
+    }
+
     updateButtons() {
-        const artwork =
-            Boolean(this.object?.userData.isMuseumArtwork);
+        const artwork = Boolean(
+            this.object?.userData.isMuseumArtwork
+        );
 
-        document.getElementById('rotate-ccw').hidden =
-            artwork;
+        const start = Boolean(
+            this.object?.userData.isMuseumStart
+        );
 
-        document.getElementById('rotate-cw').hidden =
-            artwork;
+        const rotateLeft =
+            document.getElementById('rotate-ccw');
+
+        const rotateRight =
+            document.getElementById('rotate-cw');
+
+        const remove =
+            document.getElementById('delete-selection');
+
+        const translate =
+            document.getElementById('start-translate');
+
+        const rotate =
+            document.getElementById('start-rotate');
+
+        rotateLeft.hidden = artwork || start;
+        rotateRight.hidden = artwork || start;
+
+        remove.hidden = start;
+
+        translate.hidden = !start;
+        rotate.hidden = !start;
+
+        const translating =
+            start && this.gizmo.mode === 'translate';
+
+        const rotating =
+            start && this.gizmo.mode === 'rotate';
+
+        translate.classList.toggle(
+            'active',
+            translating
+        );
+
+        rotate.classList.toggle(
+            'active',
+            rotating
+        );
+
+        translate.setAttribute(
+            'aria-pressed',
+            String(translating)
+        );
+
+        rotate.setAttribute(
+            'aria-pressed',
+            String(rotating)
+        );
     }
 
     updateLights() {
@@ -173,7 +273,14 @@ export class EditorSelection {
     }
 
     rotate(clockwise) {
-        if (!this.object || this.dragging || this.object.userData.isMuseumArtwork) return;
+        if (
+            !this.object ||
+            this.dragging ||
+            this.object.userData.isMuseumArtwork ||
+            this.object.userData.isMuseumStart
+        ) {
+            return;
+        }
 
         this.object.rotation.y += clockwise
             ? -Math.PI / 2

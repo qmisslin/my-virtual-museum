@@ -411,3 +411,11 @@ button.danger {
     background: #394e63;
     color: #fff;
 }
+
+
+#selection-panel #start-translate.active,
+#selection-panel #start-rotate.active {
+    background: #394e63;
+    color: #fff;
+    border-color: #394e63;
+}

@@ -5,6 +5,10 @@ import { MuseumVisibility } from './js/visibility.min.js';
 
 export class MuseumPlayer {
     static HEIGHT = 1.65;
+
+    static MOBILE_PIXEL_RATIO = 1;
+    static MOBILE_TEMPLATE_RESOLUTION = 2048;
+    static DESKTOP_TEMPLATE_RESOLUTION = 4096;
     static RETICLE_UPDATE_INTERVAL = 1000 / 15;
     static SPEED = 3;
     static SPRINT_MULTIPLIER = 1.75;
@@ -59,7 +63,7 @@ export class MuseumPlayer {
 
         this.renderer = new THREE.WebGLRenderer({
             canvas: this.canvas,
-            antialias: true,
+            antialias: !this.isMobile,
             alpha: false,
             powerPreference: 'high-performance'
         });
@@ -67,7 +71,9 @@ export class MuseumPlayer {
         this.renderer.setPixelRatio(
             Math.min(
                 window.devicePixelRatio || 1,
-                MuseumVisibility.MAX_PIXEL_RATIO
+                this.isMobile
+                    ? MuseumPlayer.MOBILE_PIXEL_RATIO
+                    : MuseumVisibility.MAX_PIXEL_RATIO
             )
         );
 
@@ -91,6 +97,10 @@ export class MuseumPlayer {
         this.loaded = false;
         this.active = false;
         this.loading = false;
+        this.contextLost = false;
+
+        this.trackedModel = null;
+        this.visibility = null;
 
         this.dragDepth = 0;
 
@@ -122,6 +132,7 @@ export class MuseumPlayer {
 
         this.attachEvents();
         this.attachDropEvents();
+        this.attachContextEvents();
     }
 
     detectMobile() {
@@ -141,23 +152,23 @@ export class MuseumPlayer {
             {
                 environmentUrl: './assets/environment.hdr',
                 assetsUrl: './assets/',
-                templateResolution: 4096,
+                templateResolution: this.isMobile
+                    ? MuseumPlayer.MOBILE_TEMPLATE_RESOLUTION
+                    : MuseumPlayer.DESKTOP_TEMPLATE_RESOLUTION,
                 configureToneMapping
             }
         );
     }
 
     async start() {
-        // Keep a single render loop for all museum loads.
-        // Visibility batches are recreated only when
-        // the active museum model changes.
-
-        this.startRendering();
+        // Start rendering only after the museum is fully loaded.
 
         await this.loadMuseum();
     }
 
     updateLoadingProgress(progress) {
+        if (this.contextLost) return;
+
         const percentage = THREE.MathUtils.clamp(
             Math.round(progress * 100),
             0,
@@ -205,10 +216,11 @@ export class MuseumPlayer {
     }
 
     async loadMuseum(files = null) {
-        if (this.loading) return;
+        if (this.loading || this.contextLost) return false;
 
         this.loading = true;
 
+        this.stopRendering();
         this.pause();
 
         this.loaded = false;
@@ -230,10 +242,9 @@ export class MuseumPlayer {
 
         const stagingScene = new THREE.Scene();
 
-        const candidate = this.createLoader(
-            stagingScene,
-            false
-        );
+        const candidate = this.loader.model
+            ? this.createLoader(stagingScene, false)
+            : this.loader;
 
         let committed = false;
 
@@ -285,7 +296,12 @@ export class MuseumPlayer {
 
             committed = true;
 
-            previous.dispose();
+            this.trackedModel = null;
+            this.visibility = null;
+
+            if (previous !== candidate) {
+                previous.dispose();
+            }
 
             // Release cached render lists referencing
             // resources from the previous museum.
@@ -335,13 +351,98 @@ export class MuseumPlayer {
             this.loading = false;
 
             this.startButton.disabled =
-                !this.loaded;
+                !this.loaded || this.contextLost;
 
             this.dropHint.textContent =
                 'Drop museum GLB, artwork GLBs and template.svg here';
 
             this.hideDropOverlay();
+
+            if (this.contextLost) {
+                this.status.textContent =
+                    'WebGL context lost. Waiting for recovery...';
+            } else if (this.loaded) {
+                this.startRendering();
+            }
         }
+    }
+
+    attachContextEvents() {
+        this.canvas.addEventListener(
+            'webglcontextlost',
+            event => {
+                // Allow the browser to restore the WebGL context.
+
+                event.preventDefault();
+
+                this.contextLost = true;
+
+                this.stopRendering();
+                this.pause();
+
+                this.startButton.disabled = true;
+
+                this.status.textContent =
+                    'WebGL context lost. Waiting for recovery...';
+
+                console.warn('[Museum] WebGL context lost', {
+                    mobile: this.isMobile,
+                    loading: this.loading,
+
+                    pixelRatio:
+                        this.renderer.getPixelRatio(),
+
+                    geometries:
+                        this.renderer.info.memory.geometries,
+
+                    textures:
+                        this.renderer.info.memory.textures
+                });
+            }
+        );
+
+        this.canvas.addEventListener(
+            'webglcontextrestored',
+            () => {
+                this.contextLost = false;
+
+                console.info(
+                    '[Museum] WebGL context restored'
+                );
+
+                // Loading will restart the render loop itself.
+
+                if (this.loading) {
+                    this.status.textContent =
+                        'Restoring museum...';
+
+                    return;
+                }
+
+                if (!this.loaded || !this.loader.model) {
+                    this.startButton.disabled = true;
+
+                    this.status.textContent =
+                        'WebGL restored. Reload the page.';
+
+                    return;
+                }
+
+                this.renderer.renderLists.dispose();
+
+                this.resetInputs();
+
+                this.reticleLastUpdate = -Infinity;
+                this.reticleModel = null;
+
+                this.startButton.disabled = false;
+
+                this.status.textContent =
+                    'WebGL restored - Museum ready';
+
+                this.startRendering();
+            }
+        );
     }
 
     isFileDrag(event) {
@@ -429,7 +530,7 @@ export class MuseumPlayer {
     }
 
     resize() {
-        if (!this.camera) return;
+        if (!this.camera || this.contextLost) return;
 
         const width = Math.max(this.canvas.clientWidth, 1);
         const height = Math.max(this.canvas.clientHeight, 1);
@@ -441,19 +542,26 @@ export class MuseumPlayer {
     }
 
     startRendering() {
+        if (
+            this.loading ||
+            this.contextLost ||
+            !this.loaded
+        ) {
+            return;
+        }
+
         this.previousTime = null;
 
         this.renderer.setPixelRatio(
             Math.min(
                 window.devicePixelRatio || 1,
-                MuseumVisibility.MAX_PIXEL_RATIO
+                this.isMobile
+                    ? MuseumPlayer.MOBILE_PIXEL_RATIO
+                    : MuseumVisibility.MAX_PIXEL_RATIO
             )
         );
 
         this.resize();
-
-        let trackedModel = null;
-        let visibility = null;
 
         let frameCount = 0;
         let lastReportTime = null;
@@ -472,15 +580,15 @@ export class MuseumPlayer {
 
             this.loader.info.update(delta);
 
-            if (trackedModel !== this.loader.model) {
-                trackedModel = this.loader.model;
+            if (this.trackedModel !== this.loader.model) {
+                this.trackedModel = this.loader.model;
 
-                visibility = trackedModel
-                    ? new MuseumVisibility(trackedModel)
+                this.visibility = this.trackedModel
+                    ? new MuseumVisibility(this.trackedModel)
                     : null;
             }
 
-            visibility?.update(
+            this.visibility?.update(
                 this.camera,
                 this.renderer
             );
@@ -524,7 +632,7 @@ export class MuseumPlayer {
                         resolution:
                             `${this.canvas.width}x${this.canvas.height}`,
 
-                        ...visibility?.getStats()
+                        ...this.visibility?.getStats()
                     });
 
                     frameCount = 0;
@@ -567,7 +675,11 @@ export class MuseumPlayer {
     }
 
     resume() {
-        if (!this.loaded || this.loading) {
+        if (
+            !this.loaded ||
+            this.loading ||
+            this.contextLost
+        ) {
             if (this.controls.isLocked) {
                 this.controls.unlock();
             }
@@ -1118,7 +1230,13 @@ export class MuseumPlayer {
         });
 
         this.startButton.addEventListener('click', () => {
-            if (!this.loaded || this.loading) return;
+            if (
+                !this.loaded ||
+                this.loading ||
+                this.contextLost
+            ) {
+                return;
+            }
 
             if (this.isMobile) {
                 this.resume();

@@ -12,44 +12,45 @@ const CONFIG = {
     radialSegments: 64,
     verticalSegments: 32,
     material: {
+        color: 0xe8e8e8,
         metalness: 0.1,
         roughness: 0.65
     },
-    colors: {
+    geometries: {
         // Platonic solids
-        'tetraedre': 0xe74c3c,
-        'cube': 0x3498db,
-        'octaedre': 0x2ecc71,
-        'dodecaedre': 0x9b59b6,
-        'icosaedre': 0xf1c40f,
+        'tetraedre': { size: 0.5, color: 0xe74c3c },
+        'cube': { size: 0.5, color: 0x3498db },
+        'octaedre': { size: 0.5, color: 0x2ecc71 },
+        'dodecaedre': { size: 0.5, color: 0x9b59b6 },
+        'icosaedre': { size: 2, color: 0xf1c40f },
 
         // Round solids
-        'sphere': 0xe67e22,
-        'cylindre': 0x1abc9c,
-        'cone': 0xe84393,
-        'hemisphere': 0x6c5ce7,
-        'tronc-de-cone': 0x8e6e53,
+        'sphere': { size: 0.5, color: 0xe67e22 },
+        'cylindre': { size: 0.5, color: 0x1abc9c },
+        'cone': { size: 0.5, color: 0xe84393 },
+        'hemisphere': { size: 0.5, color: 0x6c5ce7 },
+        'tronc-de-cone': { size: 0.5, color: 0x8e6e53 },
 
         // Prisms and pyramids
-        'pave-droit': 0x2980b9,
-        'prisme-triangulaire': 0xd35400,
-        'prisme-hexagonal': 0x27ae60,
-        'pyramide-base-carree': 0xd4ac6e,
-        'tronc-de-pyramide': 0xc0392b,
+        'pave-droit': { size: 0.5, color: 0x2980b9 },
+        'prisme-triangulaire': { size: 0.5, color: 0xd35400 },
+        'prisme-hexagonal': { size: 0.5, color: 0x27ae60 },
+        'pyramide-base-carree': { size: 0.5, color: 0xd4ac6e },
+        'tronc-de-pyramide': { size: 0.5, color: 0xc0392b },
 
         // Archimedean solids
-        'tetraedre-tronque': 0xa29bfe,
-        'cube-tronque': 0x00cec9,
-        'cuboctaedre': 0xfdcb6e,
-        'icosaedre-tronque': 0x636e72,
-        'rhombicuboctaedre': 0xb33771,
+        'tetraedre-tronque': { size: 0.5, color: 0xa29bfe },
+        'cube-tronque': { size: 0.5, color: 0x00cec9 },
+        'cuboctaedre': { size: 0.5, color: 0xfdcb6e },
+        'icosaedre-tronque': { size: 0.5, color: 0x636e72 },
+        'rhombicuboctaedre': { size: 2, color: 0xb33771 },
 
         // Complex shapes and surfaces
-        'tore': 0xff7675,
-        'ellipsoide': 0x74b9ff,
-        'capsule': 0x55efc4,
-        'paraboloide': 0x7d3c98,
-        'hyperboloide': 0xb8e994
+        'tore': { size: 3, color: 0xff7675 },
+        'ellipsoide': { size: 0.5, color: 0x74b9ff },
+        'capsule': { size: 0.5, color: 0x55efc4 },
+        'paraboloide': { size: 0.5, color: 0x7d3c98 },
+        'hyperboloide': { size: 0.5, color: 0xb8e994 }
     }
 };
 
@@ -113,11 +114,15 @@ function restOnFace(geometry) {
     return geometry;
 }
 
-function normalizeGeometry(geometry) {
+function normalizeGeometry(geometry, objectSize = CONFIG.objectSize) {
+    if (!Number.isFinite(objectSize) || objectSize <= 0) {
+        throw new Error(`Invalid object size: ${objectSize}`);
+    }
+
     geometry.computeBoundingBox();
 
     const size = geometry.boundingBox.getSize(new THREE.Vector3());
-    const scale = CONFIG.objectSize / Math.max(size.x, size.y, size.z);
+    const scale = objectSize / Math.max(size.x, size.y, size.z);
 
     geometry.scale(scale, scale, scale);
     geometry.computeBoundingBox();
@@ -398,7 +403,7 @@ function createRhombicuboctahedron() {
 function createTorus() {
     const geometry = new THREE.TorusGeometry(
         0.75,
-        0.3,
+        0.2,
         CONFIG.verticalSegments,
         CONFIG.radialSegments
     );
@@ -535,11 +540,16 @@ const COLLECTIONS = [
 
 // GLB export
 async function exportObject(directory, object) {
-    const geometry = normalizeGeometry(object.create());
+    const settings = CONFIG.geometries[object.name] ?? {};
+
+    const geometry = normalizeGeometry(
+        object.create(),
+        settings.size ?? CONFIG.objectSize
+    );
 
     const material = new THREE.MeshStandardMaterial({
         ...CONFIG.material,
-        color: CONFIG.colors[object.name] ?? 0xe8e8e8,
+        color: settings.color ?? CONFIG.material.color,
         side: object.doubleSided
             ? THREE.DoubleSide
             : THREE.FrontSide

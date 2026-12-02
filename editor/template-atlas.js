@@ -1,7 +1,7 @@
 import { MarkerGeometry } from './marker-geometry.js';
 
 export class TemplateAtlas {
-    static SIZE = 4096;
+    static SIZE = 4096*2;
     static PADDING_RATIO = 0.003;
     static INFO_SIZE = 2;
     static NAMESPACE = 'http://www.w3.org/2000/svg';

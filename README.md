@@ -38,6 +38,8 @@ Un éditeur et un moteur de visualisation de musées virtuels 3D open source bas
 - Navigation à la première personne sur ordinateur et mobile.
 - Position et orientation initiales définies depuis l'éditeur.
 - Chargement automatique des œuvres externes.
+- Chargement local des musées, œuvres et atlas SVG par glisser-déposer.
+- Remplacement du musée sans rechargement de la page.
 - Rasterisation haute définition de l'atlas SVG.
 - Panneaux d'information 3D transparents avec apparition progressive.
 - Bibliothèques JavaScript indépendantes et minifiées.
@@ -153,6 +155,34 @@ const loader = new MuseumLoader(renderer, scene, {
 
 const museum = await loader.load('./assets/museum.glb');
 ```
+
+### Chargement de fichiers locaux
+
+Le player charge automatiquement le musée publié lors de son ouverture.
+
+Pour tester un autre musée, il est possible de déposer simultanément les fichiers suivants sur la page du player :
+
+- Le fichier GLB du musée.
+- Les fichiers GLB des œuvres référencées.
+- Le fichier `template.svg` correspondant au musée.
+
+Le musée est identifié par son manifeste GLB. Les œuvres sont associées à leurs emplacements par leur nom de fichier.
+
+Les fichiers sont traités directement dans le navigateur, sans upload ni serveur supplémentaire.
+
+Les ressources locales manquantes ne sont pas remplacées par celles du musée publié. L'environnement HDRI reste chargé depuis le serveur.
+
+Pour retrouver le musée publié, il suffit de recharger la page.
+
+Le chargement local est également accessible depuis la bibliothèque :
+
+```javascript
+const museum = await loader.loadFiles(files, progress => {
+    console.info(progress);
+});
+```
+
+`files` peut être un tableau de fichiers ou un `FileList` provenant d'un input ou d'un événement de glisser-déposer.
 
 ### Point de départ du joueur
 

@@ -51,7 +51,7 @@ export class MuseumContent {
         return base;
     }
 
-    getAssetUrl(filename, base) {
+    getAssetUrl(filename, base, resources = null) {
         if (
             typeof filename !== 'string' ||
             !filename.trim() ||
@@ -60,6 +60,10 @@ export class MuseumContent {
             /[\/\\]/.test(filename)
         ) {
             throw new Error('Invalid asset filename: ' + filename);
+        }
+
+        if (resources) {
+            return resources.getUrl(filename);
         }
 
         return new URL(
@@ -319,7 +323,12 @@ export class MuseumContent {
         material.needsUpdate = true;
     }
 
-    async applyTemplates(model, content, assetsBase) {
+    async applyTemplates(
+        model,
+        content,
+        assetsBase,
+        resources = null
+    ) {
         const hasInfoAtlas = content.infos.some(
             marker => marker.atlas
         );
@@ -335,12 +344,21 @@ export class MuseumContent {
         let texture;
 
         try {
-            const url = this.templateUrl
-                ? new URL(
-                    this.templateUrl,
-                    document.baseURI
-                ).href
-                : this.getAssetUrl(filename, assetsBase);
+            const url = resources
+                ? this.getAssetUrl(
+                    filename,
+                    assetsBase,
+                    resources
+                )
+                : this.templateUrl
+                    ? new URL(
+                        this.templateUrl,
+                        document.baseURI
+                    ).href
+                    : this.getAssetUrl(
+                        filename,
+                        assetsBase
+                    );
 
             texture = await this.loadTemplateTexture(url);
         } catch (error) {
@@ -522,13 +540,23 @@ export class MuseumContent {
         return parent;
     }
 
-    async loadArtworks(model, entries, assetsBase, environment) {
+    async loadArtworks(
+        model,
+        entries,
+        assetsBase,
+        environment,
+        resources = null
+    ) {
         if (!entries.length) return [];
 
         const cache = new Map();
 
         const loadSource = filename => {
-            const url = this.getAssetUrl(filename, assetsBase);
+            const url = this.getAssetUrl(
+                filename,
+                assetsBase,
+                resources
+            );
 
             if (!cache.has(url)) {
                 cache.set(

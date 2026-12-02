@@ -75,14 +75,8 @@ export class MuseumPlayer {
         this.renderer.toneMapping = THREE.NoToneMapping;
         this.renderer.shadowMap.enabled = false;
 
-        this.loader = new MuseumLoader(
-            this.renderer,
-            this.scene,
-            {
-                environmentUrl: './assets/environment.hdr',
-                assetsUrl: './assets/',
-                templateResolution: 4096
-            }
+        this.loader = this.createLoader(
+            this.scene
         );
 
         this.onResize = () => this.resize();
@@ -96,6 +90,18 @@ export class MuseumPlayer {
 
         this.loaded = false;
         this.active = false;
+        this.loading = false;
+
+        this.dragDepth = 0;
+
+        this.dropOverlay =
+            document.getElementById('drop-overlay');
+
+        this.dropMessage =
+            document.getElementById('drop-message');
+
+        this.dropHint =
+            document.getElementById('drop-hint');
 
         this.mobileControls = null;
         this.joystick = null;
@@ -115,6 +121,7 @@ export class MuseumPlayer {
         }
 
         this.attachEvents();
+        this.attachDropEvents();
     }
 
     detectMobile() {
@@ -127,34 +134,298 @@ export class MuseumPlayer {
         );
     }
 
+    createLoader(scene, configureToneMapping = true) {
+        return new MuseumLoader(
+            this.renderer,
+            scene,
+            {
+                environmentUrl: './assets/environment.hdr',
+                assetsUrl: './assets/',
+                templateResolution: 4096,
+                configureToneMapping
+            }
+        );
+    }
+
     async start() {
+        // Keep a single render loop for all museum loads.
+        // Visibility batches are recreated only when
+        // the active museum model changes.
+
+        this.startRendering();
+
+        await this.loadMuseum();
+    }
+
+    updateLoadingProgress(progress) {
+        const percentage = THREE.MathUtils.clamp(
+            Math.round(progress * 100),
+            0,
+            100
+        );
+
+        this.status.textContent =
+            'Loading museum... ' +
+            percentage +
+            '%';
+    }
+
+    getReadyMessage(loader) {
+        const report = loader.loadReport;
+
+        const messages = ['Museum ready'];
+
+        if (!report) {
+            return messages.join(' - ');
+        }
+
+        if (report.local) {
+            messages.push('Local files');
+        }
+
+        const missingArtworks =
+            report.artworksRequested -
+            report.artworksLoaded;
+
+        if (missingArtworks > 0) {
+            messages.push(
+                missingArtworks +
+                ' artwork placements unavailable'
+            );
+        }
+
+        if (
+            report.templateRequired &&
+            !report.templateLoaded
+        ) {
+            messages.push('Template SVG unavailable');
+        }
+
+        return messages.join(' - ');
+    }
+
+    async loadMuseum(files = null) {
+        if (this.loading) return;
+
+        this.loading = true;
+
+        this.pause();
+
+        this.loaded = false;
+
+        this.startButton.disabled = true;
+
+        this.startButton.textContent =
+            'Enter museum';
+
+        this.dropHint.textContent =
+            'Loading museum...';
+
+        this.status.textContent = files
+            ? 'Inspecting local files...'
+            : 'Loading museum...';
+
+        // Build the replacement scene independently.
+        // Keep the previous museum available on failure.
+
+        const stagingScene = new THREE.Scene();
+
+        const candidate = this.createLoader(
+            stagingScene,
+            false
+        );
+
+        let committed = false;
+
         try {
-            this.status.textContent = 'Loading museum...';
+            const onProgress = progress => {
+                this.updateLoadingProgress(progress);
+            };
 
-            await this.loader.load('./assets/museum.glb', (progress) => {
-                const percentage = THREE.MathUtils.clamp(
-                    Math.round(progress * 100),
-                    0,
-                    100
+            if (files) {
+                await candidate.loadFiles(
+                    files,
+                    onProgress
                 );
+            } else {
+                await candidate.load(
+                    './assets/museum.glb',
+                    onProgress
+                );
+            }
 
-                this.status.textContent =
-                    `Loading museum... ${percentage}%`;
-            });
+            if (!candidate.model) {
+                throw new Error(
+                    'Museum loading returned no model'
+                );
+            }
+
+            // Commit the new scene only after successful
+            // geometry, lightmap and artwork loading.
+
+            const previous = this.loader;
+
+            this.scene.add(candidate.model);
+
+            candidate.scene = this.scene;
+
+            candidate.model.updateMatrixWorld(true);
+
+            if (candidate.renderSettings) {
+                this.renderer.toneMapping =
+                    candidate.renderSettings.toneMapping;
+
+                this.renderer.toneMappingExposure =
+                    candidate.renderSettings.toneMappingExposure;
+            }
+
+            candidate.configureToneMapping = true;
+
+            this.loader = candidate;
+
+            committed = true;
+
+            previous.dispose();
+
+            // Release cached render lists referencing
+            // resources from the previous museum.
+
+            this.renderer.renderLists.dispose();
 
             this.resetPosition();
+            this.resetInputs();
+
+            this.reticleLastUpdate = -Infinity;
+            this.reticleModel = null;
+
+            this.reticle.classList.remove('is-info');
 
             this.loaded = true;
 
-            this.status.textContent = 'Museum ready';
-            this.startButton.disabled = false;
+            this.status.textContent =
+                this.getReadyMessage(candidate);
 
-            this.startRendering();
+            this.startButton.textContent =
+                'Enter museum';
+
+            return true;
         } catch (error) {
-            this.status.textContent = `Error: ${error.message}`;
+            if (!committed) {
+                candidate.dispose();
+            }
 
-            console.error(error);
+            this.loaded = Boolean(
+                this.loader.model
+            );
+
+            this.status.textContent =
+                'Error: ' + error.message;
+
+            this.startButton.textContent = this.loaded
+                ? 'Resume'
+                : 'Enter museum';
+
+            console.error(
+                '[Museum] Loading failed:',
+                error
+            );
+
+            return false;
+        } finally {
+            this.loading = false;
+
+            this.startButton.disabled =
+                !this.loaded;
+
+            this.dropHint.textContent =
+                'Drop museum GLB, artwork GLBs and template.svg here';
+
+            this.hideDropOverlay();
         }
+    }
+
+    isFileDrag(event) {
+        return Array.from(
+            event.dataTransfer?.types ?? []
+        ).includes('Files');
+    }
+
+    showDropOverlay() {
+        this.dropMessage.textContent = this.loading
+            ? 'A museum is currently loading'
+            : 'Drop museum files';
+
+        this.dropOverlay.hidden = false;
+    }
+
+    hideDropOverlay() {
+        this.dragDepth = 0;
+        this.dropOverlay.hidden = true;
+    }
+
+    attachDropEvents() {
+        window.addEventListener('dragenter', event => {
+            if (!this.isFileDrag(event)) return;
+
+            event.preventDefault();
+
+            this.dragDepth++;
+
+            this.showDropOverlay();
+        });
+
+        window.addEventListener('dragover', event => {
+            if (!this.isFileDrag(event)) return;
+
+            event.preventDefault();
+
+            if (event.dataTransfer) {
+                event.dataTransfer.dropEffect =
+                    this.loading ? 'none' : 'copy';
+            }
+
+            this.showDropOverlay();
+        });
+
+        window.addEventListener('dragleave', event => {
+            if (!this.isFileDrag(event)) return;
+
+            this.dragDepth = Math.max(
+                0,
+                this.dragDepth - 1
+            );
+
+            if (this.dragDepth === 0) {
+                this.hideDropOverlay();
+            }
+        });
+
+        window.addEventListener('drop', async event => {
+            event.preventDefault();
+
+            // Read the FileList synchronously before any
+            // asynchronous loading operation.
+
+            const files = Array.from(
+                event.dataTransfer?.files ?? []
+            );
+
+            this.hideDropOverlay();
+
+            if (!files.length || this.loading) {
+                return;
+            }
+
+            await this.loadMuseum(files);
+        });
+
+        window.addEventListener('dragend', () => {
+            this.hideDropOverlay();
+        });
+
+        window.addEventListener('blur', () => {
+            this.hideDropOverlay();
+        });
     }
 
     resize() {
@@ -296,7 +567,13 @@ export class MuseumPlayer {
     }
 
     resume() {
-        if (!this.loaded) return;
+        if (!this.loaded || this.loading) {
+            if (this.controls.isLocked) {
+                this.controls.unlock();
+            }
+
+            return;
+        }
 
         this.resetInputs();
 
@@ -841,7 +1118,7 @@ export class MuseumPlayer {
         });
 
         this.startButton.addEventListener('click', () => {
-            if (!this.loaded) return;
+            if (!this.loaded || this.loading) return;
 
             if (this.isMobile) {
                 this.resume();
@@ -855,7 +1132,9 @@ export class MuseumPlayer {
         });
 
         this.controls.addEventListener('unlock', () => {
-            this.pause();
+            if (this.active && !this.loading) {
+                this.pause();
+            }
         });
 
         window.addEventListener('keydown', (event) => {
@@ -895,7 +1174,7 @@ export class MuseumPlayer {
         });
 
         document.addEventListener('pointerlockerror', () => {
-            if (this.isMobile) return;
+            if (this.isMobile || this.loading) return;
 
             this.pause();
             this.status.textContent = 'Unable to capture mouse';

@@ -4,6 +4,7 @@ import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { MuseumLightmaps } from './lightmap.js';
 import { MuseumContent } from './content.js';
 import { MuseumInfo } from './info.js';
+import { MuseumLocalFiles } from './local-files.js';
 
 export class MuseumLoader {
     static ENVIRONMENT_URL = new URL('../assets/environment.hdr', import.meta.url).href;
@@ -28,6 +29,7 @@ export class MuseumLoader {
         this.environment = null;
         this.templateTexture = null;
         this.start = null;
+        this.loadReport = null;
 
         this.environmentUrl = options.environmentUrl ?? null;
 
@@ -59,7 +61,30 @@ export class MuseumLoader {
         return this.environment;
     }
 
-    async load(url, onProgress = null) {
+    async loadFiles(files, onProgress = null) {
+        const resources = await MuseumLocalFiles.create(
+            files
+        );
+
+        try {
+            const url = resources.getUrl(
+                resources.museum.name
+            );
+
+            return await this.load(
+                url,
+                onProgress,
+                resources
+            );
+        } finally {
+            // All GLBs and SVG textures are fully loaded
+            // before releasing their temporary URLs.
+
+            resources.dispose();
+        }
+    }
+
+    async load(url, onProgress = null, resources = null) {
         const gltf = await this.loader.loadAsync(url, (event) => {
             if (onProgress && event.total > 0) {
                 onProgress(THREE.MathUtils.clamp(
@@ -80,7 +105,8 @@ export class MuseumLoader {
         await this.content.applyTemplates(
             gltf.scene,
             content,
-            assetsBase
+            assetsBase,
+            resources
         );
 
         const materials = new Set();
@@ -180,10 +206,32 @@ export class MuseumLoader {
             this.model,
             content.artworks,
             assetsBase,
-            this.environment
+            this.environment,
+            resources
         );
 
         this.model.updateMatrixWorld(true);
+
+        this.loadReport = {
+            local: Boolean(resources),
+
+            artworksRequested: content.artworks.length,
+            artworksLoaded: this.artworks.length,
+
+            templateRequired: Boolean(
+                content.templates.length ||
+                content.infos.some(marker => marker.atlas)
+            ),
+
+            templateLoaded: Boolean(
+                this.templateTexture
+            )
+        };
+
+        console.info(
+            '[Museum] Loading completed',
+            this.loadReport
+        );
 
         return this.model;
     }
@@ -898,6 +946,7 @@ export class MuseumLoader {
         this.artworks = [];
 
         this.start = null;
+        this.loadReport = null;
 
         if (!this.model) return;
 
